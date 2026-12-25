@@ -2,6 +2,7 @@ package com.cleanphone.debloat
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,6 +20,9 @@ data class UiState(
     val connectPort: String = "",
     val pairPort: String = "",
     val pairCode: String = "",
+    val qrBitmap: Bitmap? = null,
+    val qrActive: Boolean = false,
+    val qrStatus: String = "",
     val discovered: List<DiscoveredEndpoint> = emptyList(),
     val isConnected: Boolean = false,
     val busy: Boolean = false,
@@ -74,6 +78,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopDiscovery() {
         adb.stopDiscovery()
+    }
+
+    fun startQrPairing() {
+        try {
+            val session = adb.createQrPairingSession()
+            _ui.update {
+                it.copy(
+                    qrBitmap = session.bitmap,
+                    qrActive = true,
+                    qrStatus = "Open Wireless debugging → Pair device with QR code on the target phone and scan this.",
+                    error = null
+                )
+            }
+            adb.startQrPairingListener(
+                session = session,
+                onStatus = { msg -> _ui.update { it.copy(qrStatus = msg, status = msg) } },
+                onPairedAndReady = { host, connectPort ->
+                    _ui.update {
+                        it.copy(
+                            host = host,
+                            connectPort = connectPort?.toString() ?: it.connectPort,
+                            qrActive = false,
+                            qrBitmap = null,
+                            qrStatus = ""
+                        )
+                    }
+                    adb.stopQrPairingListener()
+                    if (connectPort != null) {
+                        connectDirect()
+                    } else {
+                        _ui.update {
+                            it.copy(status = "Paired with $host! Enter Connect Port from the main Wireless debugging screen and tap Connect & Scan.")
+                        }
+                    }
+                },
+                onError = { err ->
+                    _ui.update { it.copy(error = err, qrStatus = err, busy = false) }
+                }
+            )
+        } catch (t: Throwable) {
+            _ui.update { it.copy(error = "QR error: ${t.message}", qrActive = false) }
+        }
+    }
+
+    fun stopQrPairing() {
+        adb.stopQrPairingListener()
+        _ui.update { it.copy(qrActive = false, qrBitmap = null, qrStatus = "") }
     }
 
     fun pickEndpoint(ep: DiscoveredEndpoint) {
@@ -298,5 +349,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         super.onCleared()
         adb.stopDiscovery()
+        adb.stopQrPairingListener()
     }
 }

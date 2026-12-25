@@ -5,6 +5,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -17,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -216,6 +218,57 @@ private fun ConnectScreen(s: UiState, vm: MainViewModel) {
                                 Text(ep.name.take(18), fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
+                Column(
+                    modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "Pair with QR Code (easiest)",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!s.qrActive) {
+                        Text(
+                            "Shows a Wireless Debugging QR code. On the target phone tap Pair device with QR code and scan it — pairs and connects automatically.",
+                            fontSize = 12.sp,
+                            color = Muted,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = vm::startQrPairing,
+                            enabled = !s.busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Generate QR Code") }
+                    } else {
+                        s.qrBitmap?.let { bmp ->
+                            Box(
+                                modifier = Modifier
+                                    .background(Color.White, RoundedCornerShape(12.dp))
+                                    .padding(10.dp)
+                            ) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "Wireless Debugging QR Code",
+                                    modifier = Modifier.size(220.dp)
+                                )
+                            }
+                        }
+                        if (s.qrStatus.isNotBlank()) {
+                            Text(s.qrStatus, fontSize = 12.sp, color = Accent)
+                        }
+                        OutlinedButton(
+                            onClick = vm::stopQrPairing,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Cancel QR") }
                     }
                 }
             }
