@@ -56,9 +56,7 @@ class CleanPhoneAdbManager private constructor(
         }
 
         private fun create(context: Context): CleanPhoneAdbManager {
-            if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
-                Security.addProvider(BouncyCastleProvider())
-            }
+            val bcProvider = BouncyCastleProvider()
             val keyFile = File(context.filesDir, KEY_FILE)
             val certFile = File(context.filesDir, CERT_FILE)
 
@@ -87,11 +85,11 @@ class CleanPhoneAdbManager private constructor(
                 subject, serial, notBefore, notAfter, subject, kp.public
             )
             val signer = JcaContentSignerBuilder("SHA256withRSA")
-                .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                .setProvider(bcProvider)
                 .build(kp.private)
             val certHolder = certBuilder.build(signer)
             val cert = JcaX509CertificateConverter()
-                .setProvider(BouncyCastleProvider.PROVIDER_NAME)
+                .setProvider(bcProvider)
                 .getCertificate(certHolder)
 
             keyFile.writeBytes(kp.private.encoded)
