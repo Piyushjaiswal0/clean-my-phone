@@ -23,6 +23,8 @@ data class UiState(
     val qrBitmap: Bitmap? = null,
     val qrActive: Boolean = false,
     val qrStatus: String = "",
+    val pairedHosts: Set<String> = emptySet(),
+    val showPairing: Boolean = true,
     val discovered: List<DiscoveredEndpoint> = emptyList(),
     val isConnected: Boolean = false,
     val busy: Boolean = false,
@@ -42,18 +44,56 @@ data class UiState(
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("cleanphone_prefs", Application.MODE_PRIVATE)
     private val adb = AdbClient(app)
     private val rules = RulesEngine(app)
     private val engine = DebloatEngine(app, adb, rules)
 
-    private val _ui = MutableStateFlow(UiState())
+    private val _ui = MutableStateFlow(loadInitialState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
+    private fun loadInitialState(): UiState {
+        val paired = prefs.getStringSet("paired_hosts", emptySet())?.toSet() ?: emptySet()
+        val lastHost = prefs.getString("last_host", "127.0.0.1") ?: "127.0.0.1"
+        val lastPort = prefs.getString("last_connect_port", "") ?: ""
+        val modeName = prefs.getString("last_mode", ConnectionMode.THIS_PHONE.name)
+        val mode = runCatching { ConnectionMode.valueOf(modeName ?: "") }.getOrDefault(ConnectionMode.THIS_PHONE)
+        val alreadyPaired = paired.contains(lastHost)
+        return UiState(
+            mode = mode,
+            host = lastHost,
+            connectPort = lastPort,
+            pairedHosts = paired,
+            showPairing = !alreadyPaired
+        )
+    }
+
+    private fun savePaired(host: String, connectPort: String? = null) {
+        val h = host.trim()
+        if (h.isBlank()) return
+        val updated = (_ui.value.pairedHosts + h).toSet()
+        val port = connectPort ?: _ui.value.connectPort
+        prefs.edit()
+            .putStringSet("paired_hosts", updated)
+            .putString("last_host", h)
+            .putString("last_connect_port", port)
+            .putString("last_mode", _ui.value.mode.name)
+            .apply()
+        _ui.update { it.copy(pairedHosts = updated, showPairing = false) }
+    }
+
+    fun toggleShowPairing() = _ui.update { it.copy(showPairing = !it.showPairing) }
+
     fun setMode(mode: ConnectionMode) {
+        prefs.edit().putString("last_mode", mode.name).apply()
         _ui.update {
+            val newHost = if (mode == ConnectionMode.THIS_PHONE) "127.0.0.1" else {
+                prefs.getString("last_host", "")?.takeIf { h -> h != "127.0.0.1" } ?: ""
+            }
             it.copy(
                 mode = mode,
-                host = if (mode == ConnectionMode.THIS_PHONE) "127.0.0.1" else "",
+                host = newHost,
+                showPairing = !it.pairedHosts.contains(newHost),
                 error = null
             )
         }
@@ -95,6 +135,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 session = session,
                 onStatus = { msg -> _ui.update { it.copy(qrStatus = msg, status = msg) } },
                 onPairedAndReady = { host, connectPort ->
+                    savePaired(host, connectPort?.toString())
                     _ui.update {
                         it.copy(
                             host = host,
@@ -148,6 +189,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(busy = true, error = null, status = "Pairing with ${s.host}:$port...") }
             val res = adb.pair(s.host, port, s.pairCode)
             res.onSuccess {
+                savePaired(s.host)
                 _ui.update { it.copy(status = "Paired! Now connect (or tap Auto-Connect for this phone).") }
                 if (s.connectPort.toIntOrNull() != null) {
                     connectDirect()
@@ -173,6 +215,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(busy = true, error = null, status = "Connecting to ${s.host}:$port...") }
             val res = adb.connect(s.host, port)
             res.onSuccess {
+                savePaired(s.host, port.toString())
                 adb.stopDiscovery()
                 _ui.update { it.copy(busy = false, isConnected = true, status = "Connected to ${s.host}:$port", step = WizardStep.SCAN) }
                 runScan()
@@ -187,6 +230,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(busy = true, error = null, status = "Auto-connecting to Wireless Debugging on this phone...") }
             val res = adb.autoConnectLocal(7000)
             res.onSuccess {
+                savePaired("127.0.0.1")
                 adb.stopDiscovery()
                 _ui.update { it.copy(busy = false, isConnected = true, status = "Connected to this phone!", step = WizardStep.SCAN) }
                 runScan()

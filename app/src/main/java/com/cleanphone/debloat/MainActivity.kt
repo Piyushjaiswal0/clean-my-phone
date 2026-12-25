@@ -223,6 +223,24 @@ private fun ConnectScreen(s: UiState, vm: MainViewModel) {
             }
         }
 
+        if (!s.showPairing) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
+                    Row(
+                        modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Already paired", color = Accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text("Saved: ${s.host.ifBlank { "tap Discover Wi-Fi ADB" }}", fontSize = 11.sp, color = Muted)
+                        }
+                        TextButton(onClick = vm::toggleShowPairing) {
+                            Text("Pair new / re-pair")
+                        }
+                    }
+                }
+            }
+        } else {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
                 Column(
@@ -300,11 +318,18 @@ private fun ConnectScreen(s: UiState, vm: MainViewModel) {
                 }
             }
         }
+        }
 
         item {
             Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("2. Connect (Wireless Port or 5555)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("Connect (Wireless Port or 5555)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    if (!s.showPairing) {
+                        OutlinedTextField(
+                            value = s.host, onValueChange = vm::updateHost,
+                            label = { Text("IP Address") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     OutlinedTextField(
                         value = s.connectPort, onValueChange = vm::updateConnectPort,
                         label = { Text("Connect Port (blank = 5555)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
