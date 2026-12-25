@@ -1,0 +1,699 @@
+package com.cleanphone.debloat
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.BufferedReader
+
+class RulesEngine(private val context: Context) {
+
+    private var uadCache: Map<String, UadEntry>? = null
+
+    fun loadUadList(): Map<String, UadEntry> {
+        uadCache?.let { return it }
+        val map = HashMap<String, UadEntry>(4000)
+        try {
+            val raw = context.assets.open("uad_lists.json").bufferedReader().use(BufferedReader::readText)
+            val root = JSONObject(raw)
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val pkg = keys.next()
+                val obj = root.optJSONObject(pkg) ?: continue
+                val deps = mutableListOf<String>()
+                obj.optJSONArray("dependencies")?.let { arr ->
+                    for (i in 0 until arr.length()) deps.add(arr.optString(i))
+                }
+                val neededBy = mutableListOf<String>()
+                obj.optJSONArray("neededBy")?.let { arr ->
+                    for (i in 0 until arr.length()) neededBy.add(arr.optString(i))
+                }
+                map[pkg.lowercase()] = UadEntry(
+                    packageName = pkg,
+                    list = obj.optString("list", ""),
+                    description = obj.optString("description", ""),
+                    dependencies = deps,
+                    neededBy = neededBy,
+                    removal = obj.optString("removal", "")
+                )
+            }
+        } catch (_: Exception) {
+            // graceful fallback to built-in rules
+        }
+        uadCache = map
+        return map
+    }
+
+    fun buildCandidates(
+        device: DeviceInfo,
+        installed: Set<String>,
+        downloaded: Set<String>,
+        disabled: Set<String>,
+        apkPaths: Map<String, String>,
+        protectedPkgs: Map<String, String>,
+        overlayAllowed: Set<String>,
+        installExistingSupported: Boolean
+    ): ClassificationResult {
+        val uad = loadUadList()
+
+        // Determine downloaded-type (†) packages
+        val downloadedType = mutableSetOf<String>()
+        downloadedType.addAll(downloaded)
+        apkPaths.forEach { (pkg, path) ->
+            if (device.isVivoFamily && path.startsWith("/system/custom/app")) {
+                downloadedType.add(pkg)
+            }
+            if (path.startsWith("/my_preload") || path.startsWith("/my_stock/del-app") || path.startsWith("/my_product/del-app") || path.startsWith("/product/data-app") || path.startsWith("/cust/app")) {
+                if (downloaded.contains(pkg)) downloadedType.add(pkg)
+            }
+        }
+
+        val safetyKept = mutableListOf<Pair<String, String>>()
+        val probablyYours = mutableListOf<Pair<String, String>>()
+        val rawCandidates = mutableListOf<Candidate>()
+        val assigned = mutableSetOf<String>()
+
+        fun sysUninstallOrDisable(pkg: String): DebloatAction {
+            return when {
+                downloadedType.contains(pkg) -> DebloatAction.UNINSTALL
+                device.sdk >= 26 -> DebloatAction.UNINSTALL
+                device.sdk in 23..25 && installExistingSupported -> DebloatAction.UNINSTALL
+                device.sdk in 23..25 -> DebloatAction.DISABLE
+                else -> DebloatAction.HIDE
+            }
+        }
+
+        // First mark Glance/lock-screen feeds (A1)
+        val glanceMatched = mutableListOf<String>()
+        val glanceCheckList = listOf(
+            "com.glance.internet", "com.glance.lockscreenM", "com.inmobi.weather", "com.inmobi.installer",
+            "com.miui.android.fashiongallery", "com.mfashiongallery.emag", "com.heytap.pictorial",
+            "com.haokan.pictorial", "com.coloros.pictorial", "com.vivo.magazine",
+            "com.transsion.magazineservice.hios", "com.transsion.magazineservice.xos",
+            "com.huawei.magazine", "com.hihonor.magazine", "com.taboola.mip", "com.taboola.scoop",
+            "com.samsung.android.dynamiclock"
+        )
+
+        for (pkg in installed.sorted()) {
+            if (protectedPkgs.containsKey(pkg)) continue
+            val entry = uad[pkg.lowercase()]
+            if (isGlanceOrFeed(pkg, entry)) {
+                glanceMatched.add(pkg)
+                assigned.add(pkg)
+                val isUnsafe = entry?.removal.equals("Unsafe", true) || pkg == "com.coloros.pictorial"
+                val action = if (isUnsafe) DebloatAction.RESTRICT_OVERLAY else sysUninstallOrDisable(pkg)
+                val desc = when {
+                    pkg == "com.samsung.android.dynamiclock" -> "Glance (via Samsung Wallpaper services)"
+                    entry != null && entry.description.isNotBlank() -> shortDesc(entry.description)
+                    else -> "Lock-screen stories / wallpaper feed"
+                }
+                val warn = when {
+                    isUnsafe -> "Rated Unsafe — restrict only; disable in Settings."
+                    pkg == "com.samsung.android.dynamiclock" && installed.contains("com.samsung.systemui.lockstar") ->
+                        "LockStar customisation will stop working."
+                    device.isColorOsFamily && isUnsafe -> "ColorOS may block app-op changes."
+                    pkg == "com.vivo.magazine" -> "OriginOS may refuse uninstall."
+                    else -> null
+                }
+                rawCandidates.add(
+                    Candidate(
+                        id = "",
+                        packageName = pkg,
+                        displayName = friendlyName(pkg, entry),
+                        subGroup = "Lock-screen feeds",
+                        description = desc,
+                        whatYouLose = if (isUnsafe) "Lock-screen feed pop-ups restricted." else "No lock-screen stories/ads.",
+                        group = CandidateGroup.GROUP_A,
+                        action = action,
+                        source = if (entry != null) "UAD-ng" else "AI",
+                        isDownloadedType = downloadedType.contains(pkg),
+                        isAlreadyOff = disabled.contains(pkg),
+                        warning = warn,
+                        selected = true
+                    )
+                )
+            }
+        }
+
+        // A2: Ad services & promo installers
+        for (pkg in installed.sorted()) {
+            if (pkg in assigned || protectedPkgs.containsKey(pkg)) continue
+            val entry = uad[pkg.lowercase()]
+            if (isHardDenylisted(pkg, entry, device)) continue
+            if (isAdOrPromo(pkg, entry, device)) {
+                assigned.add(pkg)
+                rawCandidates.add(
+                    Candidate(
+                        id = "",
+                        packageName = pkg,
+                        displayName = friendlyName(pkg, entry),
+                        subGroup = "Ads and promos",
+                        description = entry?.description?.let(::shortDesc) ?: "Ad service or promo installer",
+                        whatYouLose = "Nothing essential; stops promotional pushes/shortcuts.",
+                        group = CandidateGroup.GROUP_A,
+                        action = sysUninstallOrDisable(pkg),
+                        source = if (entry != null) "UAD-ng" else "AI",
+                        isDownloadedType = downloadedType.contains(pkg),
+                        isAlreadyOff = disabled.contains(pkg),
+                        warning = refusalHint(pkg, device),
+                        selected = true
+                    )
+                )
+            }
+        }
+
+        // A4: Preinstalled non-Google app stores
+        val mutedStores = mutableSetOf<String>()
+        for (pkg in installed.sorted()) {
+            if (pkg == "com.android.vending" || pkg in assigned || protectedPkgs.containsKey(pkg)) continue
+            val entry = uad[pkg.lowercase()]
+            if (isAppStore(pkg, entry)) {
+                assigned.add(pkg)
+                val canUninstall = device.hasPlayStore && entry?.removal.equals("Recommended", true)
+                val action = if (canUninstall) sysUninstallOrDisable(pkg) else DebloatAction.MUTE
+                if (action == DebloatAction.MUTE) mutedStores.add(pkg)
+                val warn = when {
+                    !device.hasPlayStore -> "No Play Store installed — Mute only."
+                    device.isColorOsFamily && action == DebloatAction.MUTE -> "ColorOS may block app-ops; pm revoke still attempted."
+                    pkg in setOf("com.heytap.market", "com.nearme.gamecenter", "com.vivo.appstore") -> "May refuse uninstall; auto-mutes instead."
+                    else -> null
+                }
+                rawCandidates.add(
+                    Candidate(
+                        id = "",
+                        packageName = pkg,
+                        displayName = friendlyName(pkg, entry),
+                        subGroup = "App stores",
+                        description = entry?.description?.let(::shortDesc) ?: "Preinstalled app store",
+                        whatYouLose = if (action == DebloatAction.MUTE) "Notifications/background muted." else "Store removed; use Google Play.",
+                        group = CandidateGroup.GROUP_A,
+                        action = action,
+                        source = if (entry != null) "UAD-ng" else "AI",
+                        isDownloadedType = downloadedType.contains(pkg),
+                        isAlreadyOff = disabled.contains(pkg),
+                        warning = warn,
+                        selected = true
+                    )
+                )
+            }
+        }
+
+        // A3: Display over other apps restrictions (non-protected user-facing apps)
+        for (pkg in overlayAllowed.sorted()) {
+            if (protectedPkgs.containsKey(pkg)) continue
+            if (pkg in assigned && pkg !in mutedStores) continue
+            if (isOverlayKeepSystem(pkg) || isCallerIdApp(pkg)) {
+                safetyKept.add(pkg to "Kept overlay permission (system/calling)")
+                continue
+            }
+            val entry = uad[pkg.lowercase()]
+            rawCandidates.add(
+                Candidate(
+                    id = "",
+                    packageName = pkg,
+                    displayName = friendlyName(pkg, entry),
+                    subGroup = "Pop-up overlays",
+                    description = "Allowed to draw over other apps",
+                    whatYouLose = "No floating pop-ups from this app.",
+                    group = CandidateGroup.GROUP_A,
+                    action = DebloatAction.RESTRICT_OVERLAY,
+                    source = if (entry != null) "UAD-ng" else "AI",
+                    isDownloadedType = downloadedType.contains(pkg),
+                    isAlreadyOff = disabled.contains(pkg),
+                    warning = if (device.isColorOsFamily) "ColorOS may block app-op changes." else null,
+                    selected = true
+                )
+            )
+            assigned.add(pkg)
+        }
+
+        // Remaining packages: Safety, Probably Yours, Partner Preloads, Group B, Group C
+        for (pkg in installed.sorted()) {
+            if (pkg in assigned || protectedPkgs.containsKey(pkg)) continue
+            val entry = uad[pkg.lowercase()]
+
+            if (isHardDenylisted(pkg, entry, device)) {
+                safetyKept.add(pkg to "Core/protected system component")
+                continue
+            }
+            if (isSafetyKeep(pkg, entry, device)) {
+                safetyKept.add(pkg to "Left out for safety")
+                continue
+            }
+            if (isPartnerPreload(pkg)) {
+                assigned.add(pkg)
+                rawCandidates.add(
+                    Candidate(
+                        id = "",
+                        packageName = pkg,
+                        displayName = friendlyName(pkg, entry),
+                        subGroup = "Games and partner apps",
+                        description = "Partner preload app",
+                        whatYouLose = "Partner preload. Reinstall from Play Store if needed.",
+                        group = CandidateGroup.GROUP_B_RECOMMENDED,
+                        action = DebloatAction.UNINSTALL,
+                        source = if (entry != null) "UAD-ng" else "AI",
+                        isDownloadedType = true,
+                        isAlreadyOff = disabled.contains(pkg),
+                        isPartnerPreload = true,
+                        selected = false
+                    )
+                )
+                continue
+            }
+            if (isProbablyYours(pkg, downloadedType)) {
+                probablyYours.add(pkg to friendlyName(pkg, entry))
+                // Offer as optional Group C background restrict if not messaging/banking/essential
+                if (isGroupCCandidate(pkg)) {
+                    rawCandidates.add(
+                        Candidate(
+                            id = "",
+                            packageName = pkg,
+                            displayName = friendlyName(pkg, entry),
+                            subGroup = "Rarely used apps",
+                            description = "Stops waking up in background",
+                            whatYouLose = "Notifications may arrive late until opened.",
+                            group = CandidateGroup.GROUP_C,
+                            action = DebloatAction.BG_RESTRICT,
+                            source = if (entry != null) "UAD-ng" else "AI",
+                            isDownloadedType = downloadedType.contains(pkg),
+                            isAlreadyOff = disabled.contains(pkg),
+                            warning = if (device.isColorOsFamily) "ColorOS may block app-ops; bucket resets on reboot." else null,
+                            selected = false
+                        )
+                    )
+                }
+                continue
+            }
+
+            if (entry != null) {
+                when (entry.removal) {
+                    "Recommended" -> {
+                        rawCandidates.add(
+                            Candidate(
+                                id = "",
+                                packageName = pkg,
+                                displayName = friendlyName(pkg, entry),
+                                subGroup = listSubGroup(entry.list),
+                                description = shortDesc(entry.description),
+                                whatYouLose = "Low risk per UAD-ng Recommended.",
+                                group = CandidateGroup.GROUP_B_RECOMMENDED,
+                                action = sysUninstallOrDisable(pkg),
+                                source = "UAD-ng",
+                                isDownloadedType = downloadedType.contains(pkg),
+                                isAlreadyOff = disabled.contains(pkg),
+                                warning = refusalHint(pkg, device),
+                                selected = false
+                            )
+                        )
+                    }
+                    "Advanced" -> {
+                        rawCandidates.add(
+                            Candidate(
+                                id = "",
+                                packageName = pkg,
+                                displayName = friendlyName(pkg, entry),
+                                subGroup = listSubGroup(entry.list),
+                                description = shortDesc(entry.description),
+                                whatYouLose = "May remove a feature you use.",
+                                group = CandidateGroup.GROUP_B_ADVANCED,
+                                action = sysUninstallOrDisable(pkg),
+                                source = "UAD-ng",
+                                isDownloadedType = downloadedType.contains(pkg),
+                                isAlreadyOff = disabled.contains(pkg),
+                                warning = refusalHint(pkg, device),
+                                selected = false
+                            )
+                        )
+                    }
+                    "Expert" -> {
+                        rawCandidates.add(
+                            Candidate(
+                                id = "",
+                                packageName = pkg,
+                                displayName = friendlyName(pkg, entry),
+                                subGroup = "Expert (disable only)",
+                                description = shortDesc(entry.description),
+                                whatYouLose = "Disabled only — easy to re-enable.",
+                                group = CandidateGroup.GROUP_B_EXPERT,
+                                action = if (device.sdk in 21..22) DebloatAction.HIDE else DebloatAction.DISABLE,
+                                source = "UAD-ng",
+                                isDownloadedType = downloadedType.contains(pkg),
+                                isAlreadyOff = disabled.contains(pkg),
+                                warning = refusalHint(pkg, device),
+                                selected = false
+                            )
+                        )
+                    }
+                    "Unsafe" -> {
+                        safetyKept.add(pkg to "UAD-ng Unsafe")
+                    }
+                }
+            }
+        }
+
+        // Number candidates cleanly per group
+        val numbered = mutableListOf<Candidate>()
+        val counters = mutableMapOf<CandidateGroup, Int>()
+        val prefixes = mapOf(
+            CandidateGroup.GROUP_A to "A",
+            CandidateGroup.GROUP_B_RECOMMENDED to "R",
+            CandidateGroup.GROUP_B_ADVANCED to "V",
+            CandidateGroup.GROUP_B_EXPERT to "E",
+            CandidateGroup.GROUP_C to "C"
+        )
+        for (c in rawCandidates.sortedWith(compareBy({ it.group.ordinal }, { it.subGroup }, { it.displayName.lowercase() }))) {
+            val n = (counters[c.group] ?: 0) + 1
+            counters[c.group] = n
+            numbered.add(c.copy(id = "${prefixes[c.group]}$n"))
+        }
+
+        val glanceNote = if (glanceMatched.isEmpty()) {
+            "No Glance or lock-screen feed found. Checked: ${glanceCheckList.joinToString(", ")}"
+        } else {
+            "Found ${glanceMatched.size} Glance/lock-screen feed package(s): ${glanceMatched.joinToString(", ")}"
+        }
+
+        return ClassificationResult(
+            candidates = numbered,
+            safetyKept = safetyKept.distinctBy { it.first },
+            probablyYours = probablyYours.distinctBy { it.first },
+            glanceNote = glanceNote,
+            downloadedType = downloadedType
+        )
+    }
+
+    /**
+     * Re-runs UAD-ng dependency safety check on the user's selected removal set.
+     * Any package needed by a staying installed package is removed from execution.
+     */
+    fun filterByDependencies(
+        allInstalled: Set<String>,
+        selectedForRemoval: List<Candidate>
+    ): Pair<List<Candidate>, List<Pair<Candidate, String>>> {
+        val uad = loadUadList()
+        val removing = selectedForRemoval.map { it.packageName.lowercase() }.toSet()
+        val staying = allInstalled.map { it.lowercase() }.filterNot { it in removing }.toSet()
+
+        val kept = mutableListOf<Pair<Candidate, String>>()
+        val allowed = mutableListOf<Candidate>()
+
+        for (c in selectedForRemoval) {
+            if (c.action != DebloatAction.UNINSTALL && c.action != DebloatAction.DISABLE && c.action != DebloatAction.HIDE) {
+                allowed.add(c)
+                continue
+            }
+            val pkgL = c.packageName.lowercase()
+            val entry = uad[pkgL]
+            val neededByStaying = entry?.neededBy?.firstOrNull { it.lowercase() in staying }
+            val reverseDep = staying.firstOrNull { stayPkg ->
+                uad[stayPkg]?.dependencies?.any { it.equals(pkgL, true) } == true
+            }
+            when {
+                neededByStaying != null -> kept.add(c to "Needed by staying app: $neededByStaying")
+                reverseDep != null -> kept.add(c to "Dependency of staying app: $reverseDep")
+                else -> allowed.add(c)
+            }
+        }
+        return allowed to kept
+    }
+
+    private fun isGlanceOrFeed(pkg: String, entry: UadEntry?): Boolean {
+        val p = pkg.lowercase()
+        if (p == "com.lge.faceglance.trustagent" || p == "com.samsung.android.service.pentastic") return false
+        if (p == "com.google.android.apps.magazines" || p == "com.oplus.keyguard.clock.magazine") return false
+        val parts = p.split('.', '_')
+        if (parts.any { it.contains("glance") || it.contains("pictorial") || it.contains("fashiongallery") || it == "magazine" || it == "magazineservice" }) return true
+        if (p.startsWith("com.glance.") || p.startsWith("com.inmobi.") || p.startsWith("com.taboola.")) return true
+        if (p in KNOWN_FEEDS) return true
+        val desc = entry?.description?.lowercase() ?: ""
+        return desc.contains("glance") || desc.contains("lock screen stories") || desc.contains("lock screen magazine") || desc.contains("wallpaper carousel")
+    }
+
+    private fun isAdOrPromo(pkg: String, entry: UadEntry?, device: DeviceInfo): Boolean {
+        val p = pkg.lowercase()
+        if (p in KNOWN_ADS) return true
+        if (p.startsWith("com.aura.oobe.") || p.startsWith("com.ironsource.appcloud.") ||
+            p.startsWith("com.dti.") || p.startsWith("com.digitalturbine.") ||
+            p.startsWith("com.android.partnerbrowsercustomizations.")) return true
+        if (device.isSamsung && p in SAMSUNG_ADS) return true
+        if (device.isMotorola && p in MOTOROLA_ADS) return true
+        if (device.isColorOsFamily && p in COLOROS_ADS) return true
+        val desc = entry?.description?.lowercase() ?: ""
+        val removal = entry?.removal ?: ""
+        if (removal == "Recommended" || removal == "Advanced") {
+            return desc.contains("adware") || desc.contains("shows ads") || desc.contains("promotional notifications") ||
+                desc.contains("lock-screen ads") || desc.contains("sponsored apps")
+        }
+        return false
+    }
+
+    private fun isAppStore(pkg: String, entry: UadEntry?): Boolean {
+        if (pkg == "com.android.vending") return false
+        if (pkg.lowercase() in KNOWN_STORES) return true
+        val desc = entry?.description?.lowercase() ?: ""
+        return desc.contains("app store") && !desc.contains("google play")
+    }
+
+    private fun isPartnerPreload(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return p in PARTNER_PRELOADS || p.contains("katanlabs")
+    }
+
+    private fun isHardDenylisted(pkg: String, entry: UadEntry?, device: DeviceInfo): Boolean {
+        val p = pkg.lowercase()
+        if (p in CORE_DENYLIST) return true
+        if (p.startsWith("com.android.providers.") || p.startsWith("com.android.networkstack") ||
+            p.startsWith("com.android.wifi") || p.startsWith("com.google.android.trichromelibrary")) return true
+        if (device.sdk in 24..28 && p == "com.android.chrome") return true
+        if (entry?.removal.equals("Unsafe", true)) return true
+        val parts = p.split('.', '_')
+        return parts.any { part ->
+            DENY_WORDS.any { w -> part.startsWith(w) || part.endsWith(w) }
+        }
+    }
+
+    private fun isSafetyKeep(pkg: String, entry: UadEntry?, device: DeviceInfo): Boolean {
+        val p = pkg.lowercase()
+        if (p in SAFETY_KEEP_EXACT) return true
+        if (device.isSamsung && (p in SAMSUNG_SAFETY || p.contains("knox"))) return true
+        if (device.isVivoFamily && p in VIVO_SAFETY) return true
+        if (device.isColorOsFamily && p in COLOROS_SAFETY) return true
+        val parts = p.split('.', '_')
+        if (parts.any { it.startsWith("uim") || it.startsWith("sim") || it.startsWith("daemon") }) return true
+        if (SAFETY_SUBSTRINGS.any { p.contains(it) }) return true
+        val desc = entry?.description?.lowercase() ?: ""
+        return desc.contains("emergency alert") || desc.contains("wi-fi calling") || desc.contains("aptx") || desc.contains("captive portal")
+    }
+
+    private fun isProbablyYours(pkg: String, downloaded: Set<String>): Boolean {
+        val p = pkg.lowercase()
+        if (p in PROBABLY_YOURS_EXACT) return true
+        if (p in downloaded && !isPartnerPreload(p)) return true
+        return false
+    }
+
+    private fun isGroupCCandidate(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        val blocked = listOf(
+            "whatsapp", "telegram", "signal", "messaging", "dialer", "telecom", "pay", "upi",
+            "bank", "bhim", "cred", "alarm", "clock", "health", "fit", "vpn", "keyboard", "inputmethod",
+            "launcher", "digilocker", "umang", "aadhaar", "sancharsaathi"
+        )
+        return blocked.none { p.contains(it) }
+    }
+
+    private fun isOverlayKeepSystem(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return p.startsWith("android") || p.startsWith("com.android.systemui") ||
+            p.startsWith("com.android.settings") || p.startsWith("com.android.incallui") ||
+            p.contains("permissioncontroller") || p.contains("powerkeeper") || p.contains("securitycore") ||
+            p.contains("xmsf") || p.contains("gms") || p.contains("finddevice") || p.contains("updater")
+    }
+
+    private fun isCallerIdApp(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return p == "com.truecaller" || p.contains("hiya") || p.contains("showcaller")
+    }
+
+    private fun refusalHint(pkg: String, device: DeviceInfo): String? {
+        if (device.sdk >= 37) return "Android 17+ may refuse preinstalled uninstall; disable fallback."
+        if (device.isColorOsFamily && pkg in COLOROS_REFUSALS) return "ColorOS may refuse uninstall."
+        if (device.isVivoFamily && pkg in VIVO_REFUSALS) return "OriginOS/vOS may refuse uninstall."
+        return null
+    }
+
+    private fun listSubGroup(listName: String): String = when (listName.lowercase()) {
+        "oem" -> "Phone-maker apps"
+        "carrier" -> "Carrier apps"
+        "google" -> "Google extras"
+        "aosp" -> "Android extras"
+        else -> "Other extras"
+    }
+
+    private fun friendlyName(pkg: String, entry: UadEntry?): String {
+        EXACT_NAMES[pkg.lowercase()]?.let { return it }
+        val desc = entry?.description ?: ""
+        val tail = pkg.substringAfterLast('.').replace('_', ' ').replaceFirstChar { it.uppercase() }
+        return if (tail.length <= 2 && desc.isNotBlank()) desc.substringBefore('.').take(28) else tail
+    }
+
+    private fun shortDesc(desc: String): String {
+        val clean = desc.replace("\n", " ").trim()
+        return if (clean.length <= 90) clean else clean.take(87) + "..."
+    }
+
+    companion object {
+        private val KNOWN_FEEDS = setOf(
+            "com.glance.internet", "com.glance.lockscreenm", "com.inmobi.weather", "com.inmobi.installer",
+            "com.miui.android.fashiongallery", "com.mfashiongallery.emag", "com.heytap.pictorial",
+            "com.haokan.pictorial", "com.coloros.pictorial", "com.vivo.magazine",
+            "com.transsion.magazineservice.hios", "com.transsion.magazineservice.xos",
+            "com.huawei.magazine", "com.hihonor.magazine", "com.taboola.mip", "com.taboola.scoop",
+            "com.samsung.android.dynamiclock"
+        )
+        private val KNOWN_ADS = setOf(
+            "com.miui.msa.global", "com.miui.systemadsolution", "com.miui.hybrid",
+            "com.mi.globalminusscreen", "com.mi.android.globalminusscreen",
+            "com.heytap.browser", "net.oneplus.push", "com.orange.aura.oobe",
+            "com.tblenovo.lenovotips", "com.transsion.chromecustomization",
+            "com.facebook.appmanager", "com.facebook.services", "com.facebook.system"
+        )
+        private val MOTOROLA_ADS = setOf(
+            "com.motorola.ccc.notification", "com.motorola.brapps", "com.motorola.paks",
+            "com.motorola.paks.notification", "android.autoinstalls.config.motorola.layout",
+            "com.motorola.playautoinstallext", "com.aura.oobe.motorola", "com.dti.motorola",
+            "com.motorola.smartfeed"
+        )
+        private val SAMSUNG_ADS = setOf(
+            "android.autoinstalls.config.samsung", "com.aura.oobe.samsung",
+            "com.samsung.android.mapsagent", "com.samsung.android.app.omcagent",
+            "com.samsung.android.service.stplatform", "com.samsung.android.mfi",
+            "com.samsung.discover", "com.samsung.discover.sep",
+            "com.mygalaxy", "com.mygalaxy.service", "com.samsung.ecomm.global.in",
+            "com.samsung.android.app.spage", "com.samsung.android.setupindiaservicestnc",
+            "com.sec.android.app.chromecustomizations", "com.samsung.sree"
+        )
+        private val COLOROS_ADS = setOf("com.heytap.store", "com.oplus.member", "com.oplus.tips")
+        private val KNOWN_STORES = setOf(
+            "com.xiaomi.mipicks", "com.xiaomi.market", "com.mi.global.shop",
+            "com.sec.android.app.samsungapps", "com.heytap.market", "com.oppo.market",
+            "com.nearme.gamecenter", "com.bbk.appstore", "com.vivo.appstore",
+            "com.huawei.appmarket", "com.hihonor.appmarket", "com.transsnet.store",
+            "net.bat.store", "com.lenovo.leos.appstore", "com.indus.appstore"
+        )
+        private val PARTNER_PRELOADS = setOf(
+            "in.amazon.mshop.android.shopping", "com.meesho.supply", "com.flipkart.android",
+            "com.myntra.android", "in.swiggy.android", "com.application.zomato",
+            "com.agoda.mobile.consumer", "com.makemytrip", "com.snapchat.android",
+            "com.linkedin.android", "com.openai.chatgpt", "com.eterno", "com.eterno.shortvideos",
+            "in.mohalla.sharechat", "in.mohalla.video", "com.facebook.katana",
+            "com.instagram.android", "com.spotify.music", "in.startv.hotstar",
+            "com.adobe.spark.post", "net.one97.paytm", "com.phonepe.app",
+            "com.finshell.fin", "com.nebula.arrows", "com.truecaller"
+        )
+        private val CORE_DENYLIST = setOf(
+            "android", "com.android.systemui", "com.android.settings", "com.android.shell",
+            "com.android.phone", "com.android.server.telecom", "com.android.packageinstaller",
+            "com.google.android.packageinstaller", "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller", "com.android.bluetooth", "com.android.nfc",
+            "com.android.se", "com.android.location.fused", "com.android.externalstorage",
+            "com.android.documentsui", "com.google.android.documentsui", "com.android.mtp",
+            "com.android.inputdevices", "com.android.keychain", "com.android.certinstaller",
+            "com.android.vpndialogs", "com.android.captiveportallogin", "com.android.extservices",
+            "com.google.android.ext.services", "com.android.modulemetadata",
+            "com.google.android.modulemetadata", "com.android.carrierconfig", "com.android.provision",
+            "com.google.android.gms", "com.google.android.gsf", "com.android.vending",
+            "com.google.android.webview", "com.android.webview", "com.google.android.setupwizard",
+            "com.huawei.photos", "com.hihonor.photos", "com.android.stk", "com.android.mms",
+            "com.android.mms.service"
+        )
+        private val DENY_WORDS = listOf(
+            "ims", "telephony", "volte", "vowifi", "wfc", "cellbroadcast", "emergency", "sos",
+            "overlay", "rro", "framework", "setupwizard", "provision", "updater", "ota", "fota",
+            "systemupdate", "biometric", "fingerprint", "faceunlock", "facerecognition",
+            "camera", "snapcam", "gallery", "album", "keyguard", "lockscreen", "mediaprovider",
+            "securitycenter", "knox", "findmy"
+        )
+        private val SAFETY_KEEP_EXACT = setOf(
+            "com.qualcomm.qti.xrcb", "com.mediatek.wfo.impl", "com.volte.config",
+            "com.miui.systemui.plugin", "com.motorola.launcherconfig", "com.motorola.launcher3",
+            "com.motorola.ccc.ota", "com.iqoo.secure"
+        )
+        private val SAMSUNG_SAFETY = setOf(
+            "com.sec.spp.push", "com.samsung.android.app.updatecenter", "com.samsung.android.rampart",
+            "com.hiya.star", "com.samsung.android.smartcallprovider", "com.samsung.android.fmm",
+            "com.samsung.android.authfw", "com.samsung.android.samsungpass",
+            "com.samsung.android.samsungpassautofill"
+        )
+        private val VIVO_SAFETY = setOf(
+            "com.vivo.upslide", "com.vivo.secime.service", "com.vivo.daemonservice",
+            "com.volte.config", "com.mediatek.wfo.impl"
+        )
+        private val COLOROS_SAFETY = setOf("com.oplus.securepay", "com.oplus.phonemanager")
+        private val SAFETY_SUBSTRINGS = listOf(
+            "atfwd", "iwlan", "volte", "vowifi", "wfc", "wfo", "xdivert", "qcrilmsgtunnel",
+            "confdialer", "vsim", "simactivate", "entitlement", "kryten", "mainline",
+            "adservices", "ondevicepersonalization", "federatedcompute", "colorservice",
+            "qcolor", "powersavemode", "ifaa", "soter", "trustservice", "touchservice",
+            "credentialmanager", "secime"
+        )
+        private val PROBABLY_YOURS_EXACT = setOf(
+            "com.google.android.youtube", "com.google.android.apps.maps", "com.google.android.gm",
+            "com.google.android.apps.docs", "com.google.android.apps.photos", "com.google.android.calendar",
+            "com.google.android.apps.bard", "com.google.android.apps.messaging",
+            "com.google.android.apps.nbu.files", "com.google.android.apps.youtube.mango",
+            "com.google.android.apps.mapslite", "com.google.android.gm.lite",
+            "com.google.android.apps.nbu.paisa.user", "in.org.npci.upiapp",
+            "com.dot.app.sancharsaathi", "com.jio.myjio", "com.myairtelapp",
+            "com.whatsapp", "com.netflix.mediaclient", "com.samsung.android.forest",
+            "com.vivo.assistantfunction"
+        )
+        private val COLOROS_REFUSALS = setOf(
+            "com.heytap.market", "com.nearme.gamecenter", "com.nearme.instant.platform", "com.oplus.olc"
+        )
+        private val VIVO_REFUSALS = setOf(
+            "com.vivo.appstore", "com.vivo.pushservice", "com.vivo.assistant", "com.vivo.assistantfunction",
+            "com.bbk.iqoo.logsystem", "com.bbk.cloud", "com.vivo.doubleinstance", "com.vivo.floatingball",
+            "com.vivo.gamewatch", "com.vivo.minscreen", "com.vivo.smartkey", "com.vivo.vms",
+            "com.vivo.vtouch", "com.vivo.weather.provider", "com.vivo.magazine"
+        )
+        private val EXACT_NAMES = mapOf(
+            "com.samsung.android.dynamiclock" to "Glance (Samsung Wallpaper services)",
+            "com.glance.internet" to "Glance",
+            "com.glance.lockscreenm" to "Glance for Motorola",
+            "com.miui.android.fashiongallery" to "Wallpaper Carousel (Glance)",
+            "com.miui.msa.global" to "MSA Ad Service",
+            "com.miui.systemadsolution" to "System Ad Solution",
+            "com.heytap.pictorial" to "Lock Screen Magazine",
+            "com.coloros.pictorial" to "Lock Screen Magazine",
+            "com.vivo.magazine" to "Lock Screen Poster",
+            "com.motorola.smartfeed" to "Moto Smart Feed",
+            "com.motorola.brapps" to "App Box",
+            "com.motorola.ccc.notification" to "Moto Notifications",
+            "com.sec.android.app.samsungapps" to "Galaxy Store",
+            "com.heytap.market" to "App Market",
+            "com.nearme.gamecenter" to "Game Center",
+            "com.xiaomi.mipicks" to "GetApps",
+            "com.vivo.appstore" to "V-Appstore",
+            "com.indus.appstore" to "Indus Appstore",
+            "com.samsung.android.app.spage" to "Samsung Free",
+            "com.mygalaxy" to "My Galaxy",
+            "com.finshell.fin" to "FinShell Pay",
+            "in.amazon.mshop.android.shopping" to "Amazon Shopping",
+            "com.facebook.katana" to "Facebook",
+            "com.instagram.android" to "Instagram",
+            "com.spotify.music" to "Spotify",
+            "in.startv.hotstar" to "JioHotstar",
+            "net.one97.paytm" to "Paytm",
+            "com.phonepe.app" to "PhonePe",
+            "com.truecaller" to "Truecaller"
+        )
+    }
+}
+
+data class ClassificationResult(
+    val candidates: List<Candidate>,
+    val safetyKept: List<Pair<String, String>>,
+    val probablyYours: List<Pair<String, String>>,
+    val glanceNote: String,
+    val downloadedType: Set<String>
+)

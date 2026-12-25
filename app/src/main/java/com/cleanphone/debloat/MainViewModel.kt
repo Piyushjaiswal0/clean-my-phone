@@ -1,0 +1,302 @@
+package com.cleanphone.debloat
+
+import android.app.Application
+import android.content.Intent
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class UiState(
+    val step: WizardStep = WizardStep.CONNECT,
+    val mode: ConnectionMode = ConnectionMode.THIS_PHONE,
+    val host: String = "127.0.0.1",
+    val connectPort: String = "",
+    val pairPort: String = "",
+    val pairCode: String = "",
+    val discovered: List<DiscoveredEndpoint> = emptyList(),
+    val isConnected: Boolean = false,
+    val busy: Boolean = false,
+    val status: String = "Ready",
+    val error: String? = null,
+    val device: DeviceInfo? = null,
+    val scan: ScanResult? = null,
+    val candidates: List<Candidate> = emptyList(),
+    val dependencyKept: List<Pair<Candidate, String>> = emptyList(),
+    val refusalPolicy: RefusalPolicy = RefusalPolicy.ASK,
+    val searchQuery: String = "",
+    val activeGroup: CandidateGroup = CandidateGroup.GROUP_A,
+    val progressCurrent: Int = 0,
+    val progressTotal: Int = 0,
+    val logs: List<ExecutionEntry> = emptyList(),
+    val report: ReportData? = null
+)
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val adb = AdbClient(app)
+    private val rules = RulesEngine(app)
+    private val engine = DebloatEngine(app, adb, rules)
+
+    private val _ui = MutableStateFlow(UiState())
+    val ui: StateFlow<UiState> = _ui.asStateFlow()
+
+    fun setMode(mode: ConnectionMode) {
+        _ui.update {
+            it.copy(
+                mode = mode,
+                host = if (mode == ConnectionMode.THIS_PHONE) "127.0.0.1" else "",
+                error = null
+            )
+        }
+    }
+
+    fun updateHost(v: String) = _ui.update { it.copy(host = v) }
+    fun updateConnectPort(v: String) = _ui.update { it.copy(connectPort = v.filter(Char::isDigit)) }
+    fun updatePairPort(v: String) = _ui.update { it.copy(pairPort = v.filter(Char::isDigit)) }
+    fun updatePairCode(v: String) = _ui.update { it.copy(pairCode = v.filter(Char::isDigit).take(6)) }
+    fun updateSearch(v: String) = _ui.update { it.copy(searchQuery = v) }
+    fun setActiveGroup(g: CandidateGroup) = _ui.update { it.copy(activeGroup = g) }
+    fun setRefusalPolicy(p: RefusalPolicy) = _ui.update { it.copy(refusalPolicy = p) }
+    fun clearError() = _ui.update { it.copy(error = null) }
+    fun goToStep(step: WizardStep) = _ui.update { it.copy(step = step, error = null) }
+
+    fun startDiscovery() {
+        _ui.update { it.copy(status = "Scanning Wi-Fi for Wireless Debugging...") }
+        adb.startDiscovery { list ->
+            _ui.update { it.copy(discovered = list) }
+        }
+    }
+
+    fun stopDiscovery() {
+        adb.stopDiscovery()
+    }
+
+    fun pickEndpoint(ep: DiscoveredEndpoint) {
+        _ui.update {
+            if (ep.serviceType.contains("pairing")) {
+                it.copy(host = ep.host, pairPort = ep.port.toString(), status = "Selected pairing ${ep.host}:${ep.port}")
+            } else {
+                it.copy(host = ep.host, connectPort = ep.port.toString(), status = "Selected connect ${ep.host}:${ep.port}")
+            }
+        }
+    }
+
+    fun pairAndOptionallyConnect() {
+        val s = _ui.value
+        val port = s.pairPort.toIntOrNull()
+        if (s.host.isBlank() || port == null || s.pairCode.length != 6) {
+            _ui.update { it.copy(error = "Enter host IP, pairing port, and 6-digit code.") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, status = "Pairing with ${s.host}:$port...") }
+            val res = adb.pair(s.host, port, s.pairCode)
+            res.onSuccess {
+                _ui.update { it.copy(status = "Paired! Now connect (or tap Auto-Connect for this phone).") }
+                if (s.connectPort.toIntOrNull() != null) {
+                    connectDirect()
+                } else if (s.mode == ConnectionMode.THIS_PHONE) {
+                    autoConnectLocal()
+                } else {
+                    _ui.update { it.copy(busy = false) }
+                }
+            }.onFailure { err ->
+                _ui.update { it.copy(busy = false, error = err.message ?: "Pairing failed") }
+            }
+        }
+    }
+
+    fun connectDirect() {
+        val s = _ui.value
+        val port = s.connectPort.toIntOrNull() ?: if (s.mode == ConnectionMode.ANOTHER_PHONE) 5555 else null
+        if (s.host.isBlank() || port == null) {
+            _ui.update { it.copy(error = "Enter host IP and connect port (default 5555 for legacy ADB).") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, status = "Connecting to ${s.host}:$port...") }
+            val res = adb.connect(s.host, port)
+            res.onSuccess {
+                adb.stopDiscovery()
+                _ui.update { it.copy(busy = false, isConnected = true, status = "Connected to ${s.host}:$port", step = WizardStep.SCAN) }
+                runScan()
+            }.onFailure { err ->
+                _ui.update { it.copy(busy = false, error = err.message ?: "Connection failed") }
+            }
+        }
+    }
+
+    fun autoConnectLocal() {
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, status = "Auto-connecting to Wireless Debugging on this phone...") }
+            val res = adb.autoConnectLocal(7000)
+            res.onSuccess {
+                adb.stopDiscovery()
+                _ui.update { it.copy(busy = false, isConnected = true, status = "Connected to this phone!", step = WizardStep.SCAN) }
+                runScan()
+            }.onFailure { err ->
+                _ui.update { it.copy(busy = false, error = err.message ?: "Auto-connect failed") }
+            }
+        }
+    }
+
+    fun runScan() {
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, status = "Identifying device (Phase 1)...") }
+            try {
+                val device = engine.identifyDevice()
+                if (device.sdk < 21) {
+                    _ui.update { it.copy(busy = false, device = device, error = device.limitsNote) }
+                    return@launch
+                }
+                if (device.isDeviceOwnerManaged) {
+                    _ui.update { it.copy(busy = false, device = device, error = "Work/school managed phone (Device/Profile Owner). Stopping for safety.") }
+                    return@launch
+                }
+                _ui.update { it.copy(device = device) }
+                val scan = engine.scan(device) { msg ->
+                    _ui.update { it.copy(status = msg) }
+                }
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        scan = scan,
+                        candidates = scan.candidates,
+                        status = "Scan complete: ${scan.candidates.size} items found.",
+                        step = WizardStep.REVIEW
+                    )
+                }
+            } catch (e: Exception) {
+                _ui.update { it.copy(busy = false, error = "Scan failed: ${e.message}") }
+            }
+        }
+    }
+
+    fun toggleCandidate(pkg: String) {
+        _ui.update { st ->
+            st.copy(candidates = st.candidates.map {
+                if (it.packageName == pkg) it.copy(selected = !it.selected) else it
+            })
+        }
+    }
+
+    fun setGroupSelection(group: CandidateGroup, selected: Boolean) {
+        _ui.update { st ->
+            st.copy(candidates = st.candidates.map {
+                if (it.group == group) it.copy(selected = selected) else it
+            })
+        }
+    }
+
+    fun applySelected() {
+        val s = _ui.value
+        val scan = s.scan ?: return
+        val chosen = s.candidates.filter { it.selected }
+        if (chosen.isEmpty()) {
+            _ui.update { it.copy(error = "Select at least one item to apply.") }
+            return
+        }
+
+        // Re-check UAD-ng dependencies on actual chosen set
+        val (allowed, depKept) = rules.filterByDependencies(scan.before.rawPackages, chosen)
+
+        viewModelScope.launch {
+            _ui.update {
+                it.copy(
+                    busy = true,
+                    error = null,
+                    step = WizardStep.APPLY,
+                    dependencyKept = depKept,
+                    logs = emptyList(),
+                    progressCurrent = 0,
+                    progressTotal = allowed.size,
+                    status = "Applying ${allowed.size} change(s)..."
+                )
+            }
+            val res = engine.applyCandidates(
+                device = scan.device,
+                selected = allowed,
+                policy = s.refusalPolicy,
+                alreadyDisabled = scan.before.rawDisabled
+            ) { cur, tot, msg ->
+                _ui.update { it.copy(progressCurrent = cur, progressTotal = tot, status = "[$cur/$tot] $msg") }
+            }
+            _ui.update {
+                it.copy(
+                    busy = false,
+                    logs = res,
+                    status = "Done: ${res.count { e -> e.success }} succeeded, ${res.count { e -> !e.success }} failed."
+                )
+            }
+        }
+    }
+
+    fun applyFallbacksForFailed() {
+        val s = _ui.value
+        val scan = s.scan ?: return
+        val failed = s.logs.filter { !it.success && it.fallbackAction != null }
+        if (failed.isEmpty()) return
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, status = "Applying fallback to ${failed.size} refused item(s)...") }
+            val extra = mutableListOf<ExecutionEntry>()
+            failed.forEachIndexed { idx, entry ->
+                val c = s.candidates.firstOrNull { it.packageName == entry.packageName } ?: return@forEachIndexed
+                if (c.isAlreadyOff) return@forEachIndexed
+                _ui.update { it.copy(status = "[${idx + 1}/${failed.size}] Fallback ${entry.fallbackAction!!.label}: ${c.displayName}") }
+                val fbRes = engine.executeOne(scan.device, c.copy(action = entry.fallbackAction!!), scan.before.rawDisabled, false)
+                extra.add(fbRes.copy(fallbackApplied = true))
+            }
+            _ui.update { it.copy(busy = false, logs = it.logs + extra, status = "Fallback pass finished.") }
+        }
+    }
+
+    fun rebootDevice() {
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, status = "Sending reboot command...") }
+            adb.reboot()
+            _ui.update { it.copy(busy = false, isConnected = false, status = "Reboot sent. Reconnect after unlock to measure Report.") }
+        }
+    }
+
+    fun generateReport() {
+        val s = _ui.value
+        val scan = s.scan ?: return
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, status = "Capturing after measurements & building report...") }
+            try {
+                val rep = engine.buildReport(scan, s.logs)
+                _ui.update { it.copy(busy = false, report = rep, step = WizardStep.REPORT, status = "Report ready.") }
+            } catch (e: Exception) {
+                _ui.update { it.copy(busy = false, error = "Report failed: ${e.message}") }
+            }
+        }
+    }
+
+    fun shareExport(fileName: String) {
+        val app = getApplication<Application>()
+        val file = File(app.filesDir, "exports/$fileName")
+        if (!file.exists()) return
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = when {
+                fileName.endsWith(".csv") -> "text/csv"
+                fileName.endsWith(".md") -> "text/markdown"
+                else -> "text/plain"
+            }
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "CleanPhone $fileName")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        app.startActivity(Intent.createChooser(intent, "Share $fileName").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        adb.stopDiscovery()
+    }
+}
