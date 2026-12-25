@@ -170,11 +170,22 @@ class AdbClient(private val context: Context) {
         try { manager.disconnect() } catch (_: Exception) {}
     }
 
-    suspend fun shell(command: String): String = withContext(Dispatchers.IO) {
-        manager.openStream("shell:$command").use { stream ->
+    suspend fun shell(command: String, timeoutMs: Long = 12_000L): String = withContext(Dispatchers.IO) {
+        val stream = manager.openStream("shell:$command")
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchdog = Thread {
+            try {
+                Thread.sleep(timeoutMs)
+                if (!done.get()) {
+                    try { stream.close() } catch (_: Exception) {}
+                }
+            } catch (_: InterruptedException) {}
+        }.apply { isDaemon = true; start() }
+
+        try {
             val out = ByteArrayOutputStream()
             val buf = ByteArray(8192)
-            while (true) {
+            while (!stream.isClosed) {
                 val read = try {
                     stream.read(buf, 0, buf.size)
                 } catch (_: Exception) {
@@ -191,6 +202,10 @@ class AdbClient(private val context: Context) {
                 }
                 .joinToString("\n")
                 .trim()
+        } finally {
+            done.set(true)
+            watchdog.interrupt()
+            try { stream.close() } catch (_: Exception) {}
         }
     }
 

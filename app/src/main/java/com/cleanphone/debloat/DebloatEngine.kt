@@ -13,8 +13,25 @@ class DebloatEngine(
 ) {
     private val promptVersion = "2026-12-18.2"
 
-    suspend fun identifyDevice(): DeviceInfo {
-        suspend fun prop(name: String): String = adb.shell("getprop $name").trim()
+    private fun parseAllProps(raw: String): Map<String, String> {
+        val map = HashMap<String, String>(512)
+        val regex = Regex("""^\[([^\]]+)\]:\s*\[(.*)\]$""")
+        for (line in raw.lines()) {
+            val m = regex.matchEntire(line.trim()) ?: continue
+            map[m.groupValues[1]] = m.groupValues[2]
+        }
+        return map
+    }
+
+    suspend fun identifyDevice(
+        onLog: (String) -> Unit = {},
+        onStep: (Int, ScanStepState, String, Long?) -> Unit = { _, _, _, _ -> }
+    ): DeviceInfo {
+        val t0 = System.currentTimeMillis()
+        onStep(1, ScanStepState.RUNNING, "getprop", null)
+        onLog("→ Running: getprop")
+        val props = parseAllProps(adb.shell("getprop", timeoutMs = 15_000L))
+        fun prop(name: String): String = props[name]?.trim() ?: ""
 
         val manufacturer = prop("ro.product.manufacturer")
         val brand = prop("ro.product.brand")
@@ -54,14 +71,22 @@ class DebloatEngine(
             emui.isNotBlank() -> "EMUI" to emui
             else -> "Android" to release
         }
+        onStep(1, ScanStepState.DONE, "$brand $model • Android $release ($skinName)", System.currentTimeMillis() - t0)
+        onLog("✓ Found $brand $model (Android $release, SDK $sdk, ${props.size} props)")
 
-        val usersOut = adb.shell("pm list users")
+        val t1 = System.currentTimeMillis()
+        onStep(2, ScanStepState.RUNNING, "pm list users & device_policy", null)
+        onLog("→ Running: pm list users")
+        val usersOut = adb.shell("pm list users", timeoutMs = 8_000L)
         val userCount = usersOut.lines().count { it.contains("UserInfo{") }.coerceAtLeast(1)
 
-        val policyOut = adb.shell("dumpsys device_policy")
+        onLog("→ Running: dumpsys device_policy")
+        val policyOut = adb.shell("dumpsys device_policy", timeoutMs = 10_000L)
         val managed = policyOut.contains("Device Owner:", true) || policyOut.contains("Profile Owner:", true)
 
-        val hasPlay = adb.shell("pm list packages --user 0 com.android.vending").contains("com.android.vending")
+        onLog("→ Checking Google Play Store")
+        val hasPlay = adb.shell("pm list packages --user 0 com.android.vending", timeoutMs = 8_000L).contains("com.android.vending")
+        onStep(2, ScanStepState.DONE, "$userCount user(s) • Play Store: ${if (hasPlay) "Yes" else "No"}", System.currentTimeMillis() - t1)
 
         val limits = when {
             sdk < 21 -> "Android 4.4 or older: ADB cannot remove per-user apps without root."
@@ -90,34 +115,61 @@ class DebloatEngine(
         )
     }
 
-    suspend fun scan(device: DeviceInfo, onStatus: (String) -> Unit): ScanResult {
-        onStatus("Reading installed packages...")
-        val allWithPaths = parsePackagePaths(adb.shell("pm list packages --user 0 -f -u"))
-        val pkgList = parsePackages(adb.shell("pm list packages --user 0"))
-        val sysList = parsePackages(adb.shell("pm list packages --user 0 -s"))
-        val dlList = parsePackages(adb.shell("pm list packages --user 0 -3"))
-        val disList = parsePackages(adb.shell("pm list packages --user 0 -d"))
+    suspend fun scan(
+        device: DeviceInfo,
+        onStatus: (String) -> Unit,
+        onLog: (String) -> Unit = {},
+        onStep: (Int, ScanStepState, String, Long?) -> Unit = { _, _, _, _ -> }
+    ): ScanResult {
+        val t3 = System.currentTimeMillis()
+        onStatus("Listing installed apps...")
+        onStep(3, ScanStepState.RUNNING, "pm list packages --user 0", null)
+        onLog("→ Running: pm list packages --user 0 -f -u")
+        val allWithPaths = parsePackagePaths(adb.shell("pm list packages --user 0 -f -u", timeoutMs = 15_000L))
+        onLog("→ Running: pm list packages --user 0 (all/system/3rd/disabled)")
+        val pkgList = parsePackages(adb.shell("pm list packages --user 0", timeoutMs = 12_000L))
+        val sysList = parsePackages(adb.shell("pm list packages --user 0 -s", timeoutMs = 12_000L))
+        val dlList = parsePackages(adb.shell("pm list packages --user 0 -3", timeoutMs = 12_000L))
+        val disList = parsePackages(adb.shell("pm list packages --user 0 -d", timeoutMs = 12_000L))
 
         var installExistingOk = device.sdk >= 26
         if (device.sdk in 23..25) {
-            val probe = adb.shell("cmd package install-existing")
+            val probe = adb.shell("cmd package install-existing", timeoutMs = 8_000L)
             installExistingOk = probe.contains("argument", true) || probe.contains("package", true)
         }
+        onStep(3, ScanStepState.DONE, "${pkgList.size} total (${sysList.size} sys, ${dlList.size} user, ${disList.size} off)", System.currentTimeMillis() - t3)
+        onLog("✓ Listed ${pkgList.size} packages")
 
+        val t4 = System.currentTimeMillis()
         onStatus("Detecting protected roles...")
+        onStep(4, ScanStepState.RUNNING, "Home, Dialer, SMS, Camera, WebView...", null)
+        onLog("→ Detecting protected roles (Home, Keyboard, Dialer, SMS, Browser, WebView)")
         val protected = detectProtected(device)
+        onStep(4, ScanStepState.DONE, "${protected.size} protected role package(s)", System.currentTimeMillis() - t4)
+        onLog("✓ Protected ${protected.size} essential package(s)")
 
+        val t5 = System.currentTimeMillis()
         onStatus("Checking pop-up overlay permissions...")
+        onStep(5, ScanStepState.RUNNING, "cmd appops query-op SYSTEM_ALERT_WINDOW", null)
+        onLog("→ Running: cmd appops query-op SYSTEM_ALERT_WINDOW allow")
         val overlayAllowed = if (device.sdk >= 24) {
-            val q = adb.shell("cmd appops query-op SYSTEM_ALERT_WINDOW allow")
+            val q = adb.shell("cmd appops query-op SYSTEM_ALERT_WINDOW allow", timeoutMs = 10_000L)
             if (q.contains("Unknown", true) || q.contains("not found", true)) emptySet()
             else q.lines().map { it.trim() }.filter { it.contains('.') }.toSet()
         } else emptySet()
+        onStep(5, ScanStepState.DONE, "${overlayAllowed.size} app(s) allowed to draw pop-ups", System.currentTimeMillis() - t5)
 
-        onStatus("Capturing before measurements...")
+        val t6 = System.currentTimeMillis()
+        onStatus("Measuring storage, RAM & uptime...")
+        onStep(6, ScanStepState.RUNNING, "df /data, meminfo, diskstats", null)
+        onLog("→ Running: df /data, dumpsys meminfo, dumpsys diskstats")
         val before = captureMetrics(pkgList, sysList, dlList, disList, includeDiskstats = true)
+        onStep(6, ScanStepState.DONE, "Free: ${fmtMb(before.dataFreeMb)} • RAM free: ${fmtMb(before.freeRamMb)}", System.currentTimeMillis() - t6)
 
-        onStatus("Classifying packages with UAD-ng rules...")
+        val t7 = System.currentTimeMillis()
+        onStatus("Classifying apps with UAD-ng rules...")
+        onStep(7, ScanStepState.RUNNING, "Matching bundled uad_lists.json", null)
+        onLog("→ Classifying ${pkgList.size} packages against bundled UAD-ng rules")
         val classified = rules.buildCandidates(
             device = device,
             installed = pkgList,
@@ -128,6 +180,8 @@ class DebloatEngine(
             overlayAllowed = overlayAllowed,
             installExistingSupported = installExistingOk
         )
+        onStep(7, ScanStepState.DONE, "${classified.candidates.size} item(s) ready for review", System.currentTimeMillis() - t7)
+        onLog("✓ Scan finished: ${classified.candidates.size} reviewable item(s)")
 
         return ScanResult(
             device = device,

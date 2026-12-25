@@ -13,6 +13,22 @@ enum class WizardStep {
     REPORT
 }
 
+enum class ScanStepState {
+    PENDING,
+    RUNNING,
+    DONE,
+    FAILED
+}
+
+data class ScanStep(
+    val id: Int,
+    val title: String,
+    val estimate: String,
+    val state: ScanStepState = ScanStepState.PENDING,
+    val detail: String = "",
+    val durationMs: Long? = null
+)
+
 enum class CandidateGroup(val label: String) {
     GROUP_A("Group A — Glance, Ads & Stores"),
     GROUP_B_RECOMMENDED("Group B — Recommended"),

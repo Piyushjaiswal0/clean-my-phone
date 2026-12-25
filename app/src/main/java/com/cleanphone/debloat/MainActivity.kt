@@ -294,24 +294,120 @@ private fun ConnectScreen(s: UiState, vm: MainViewModel) {
 
 @Composable
 private fun ScanScreen(s: UiState, vm: MainViewModel) {
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val d = s.device
-        Card(colors = CardDefaults.cardColors(containerColor = CardDark), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Device Info (Phase 1)", fontWeight = FontWeight.SemiBold)
-                if (d == null) {
-                    Text("Not scanned yet.", color = Muted, fontSize = 13.sp)
-                } else {
-                    Text("${d.brand} ${d.model}", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("Android ${d.release} (SDK ${d.sdk}) • ${d.skinName} ${d.skinVersion}", fontSize = 13.sp, color = Muted)
-                    Text("Carrier: ${d.carrier} • Play Store: ${if (d.hasPlayStore) "Yes" else "No"} • Users: ${d.userCount}", fontSize = 12.sp, color = Muted)
-                    Spacer(Modifier.height(4.dp))
-                    Text(d.limitsNote, fontSize = 12.sp, color = Warn)
+    val doneCount = s.scanSteps.count { it.state == ScanStepState.DONE }
+    val totalCount = s.scanSteps.size.coerceAtLeast(1)
+    val frac = doneCount.toFloat() / totalCount.toFloat()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = CardDark), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            if (s.busy) "Scanning phone ($doneCount/$totalCount)" else "Phone Scan",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "${s.scanElapsedSec}s • est. ~10–15s",
+                            fontSize = 11.sp,
+                            color = Muted
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { if (doneCount == 0 && s.busy) 0.06f else frac },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    s.device?.let { d ->
+                        Spacer(Modifier.height(2.dp))
+                        Text("${d.brand} ${d.model} • Android ${d.release} (${d.skinName} ${d.skinVersion})", fontSize = 12.sp, color = Accent)
+                        Text(d.limitsNote, fontSize = 11.sp, color = Warn)
+                    }
                 }
             }
         }
-        Button(onClick = vm::runScan, enabled = !s.busy && s.isConnected, modifier = Modifier.fillMaxWidth()) {
-            Text(if (s.scan == null) "Run Full Scan" else "Re-Scan")
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = CardDark), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Live Progress", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    s.scanSteps.forEach { st ->
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            when (st.state) {
+                                ScanStepState.RUNNING -> CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp).padding(top = 2.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Accent
+                                )
+                                ScanStepState.DONE -> Text("✓", color = Accent, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.width(16.dp))
+                                ScanStepState.FAILED -> Text("✕", color = Err, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.width(16.dp))
+                                ScanStepState.PENDING -> Text("○", color = Muted, fontSize = 14.sp, modifier = Modifier.width(16.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "${st.id}. ${st.title}",
+                                        fontSize = 13.sp,
+                                        color = if (st.state == ScanStepState.PENDING) Muted else Color.White,
+                                        fontWeight = if (st.state == ScanStepState.RUNNING) FontWeight.SemiBold else FontWeight.Normal,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        st.durationMs?.let { "${"%.1f".format(it / 1000.0)}s" } ?: st.estimate,
+                                        fontSize = 11.sp,
+                                        color = if (st.state == ScanStepState.DONE) Accent else Muted,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                                if (st.detail.isNotBlank()) {
+                                    Text(st.detail, fontSize = 11.sp, color = Muted, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (s.scanLogs.isNotEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0D1424)), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("What's happening now", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Muted)
+                        s.scanLogs.takeLast(6).forEach { line ->
+                            Text(
+                                line,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (line.startsWith("✓")) Accent else Color(0xFFCBD5E1)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                if (s.busy) {
+                    OutlinedButton(onClick = vm::cancelScan, modifier = Modifier.fillMaxWidth()) {
+                        Text("Cancel Scan")
+                    }
+                } else {
+                    Button(onClick = vm::runScan, enabled = s.isConnected, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (s.scan == null) "Run Full Scan" else "Re-Scan")
+                    }
+                }
+            }
         }
     }
 }

@@ -5,12 +5,24 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+
+private fun defaultScanSteps(): List<ScanStep> = listOf(
+    ScanStep(1, "Identify phone model, Android & skin", "~1s"),
+    ScanStep(2, "Check user profiles & work/school policy", "~1s"),
+    ScanStep(3, "List installed, system & disabled apps", "~2s"),
+    ScanStep(4, "Detect protected apps (Home, Dialer, SMS...)", "~2s"),
+    ScanStep(5, "Check pop-up overlay permissions", "~1s"),
+    ScanStep(6, "Measure storage, RAM & uptime baseline", "~3s"),
+    ScanStep(7, "Classify apps with UAD-ng database", "~1s")
+)
 
 data class UiState(
     val step: WizardStep = WizardStep.CONNECT,
@@ -28,6 +40,9 @@ data class UiState(
     val error: String? = null,
     val device: DeviceInfo? = null,
     val scan: ScanResult? = null,
+    val scanSteps: List<ScanStep> = defaultScanSteps(),
+    val scanLogs: List<String> = emptyList(),
+    val scanElapsedSec: Int = 0,
     val candidates: List<Candidate> = emptyList(),
     val dependencyKept: List<Pair<Candidate, String>> = emptyList(),
     val refusalPolicy: RefusalPolicy = RefusalPolicy.ASK,
@@ -44,6 +59,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val adb = AdbClient(app)
     private val rules = RulesEngine(app)
     private val engine = DebloatEngine(app, adb, rules)
+    private var scanJob: Job? = null
+    private var timerJob: Job? = null
 
     private val _ui = MutableStateFlow(loadInitialState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -188,11 +205,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun updateScanStep(id: Int, state: ScanStepState, detail: String, durationMs: Long?) {
+        _ui.update { st ->
+            st.copy(
+                scanSteps = st.scanSteps.map {
+                    if (it.id == id) it.copy(state = state, detail = detail, durationMs = durationMs) else it
+                }
+            )
+        }
+    }
+
+    private fun appendScanLog(line: String) {
+        _ui.update { st ->
+            st.copy(scanLogs = (st.scanLogs + line).takeLast(30))
+        }
+    }
+
+    fun cancelScan() {
+        scanJob?.cancel()
+        timerJob?.cancel()
+        _ui.update { it.copy(busy = false, status = "Scan cancelled.") }
+        appendScanLog("Cancelled by user.")
+    }
+
     fun runScan() {
-        viewModelScope.launch {
-            _ui.update { it.copy(busy = true, error = null, status = "Identifying device (Phase 1)...") }
+        scanJob?.cancel()
+        timerJob?.cancel()
+        _ui.update {
+            it.copy(
+                busy = true,
+                error = null,
+                scanSteps = defaultScanSteps(),
+                scanLogs = listOf("→ Starting scan…"),
+                scanElapsedSec = 0,
+                status = "Starting scan…"
+            )
+        }
+        timerJob = viewModelScope.launch {
+            while (true) {
+                delay(1000)
+                _ui.update { it.copy(scanElapsedSec = it.scanElapsedSec + 1) }
+            }
+        }
+        scanJob = viewModelScope.launch {
             try {
-                val device = engine.identifyDevice()
+                val device = engine.identifyDevice(
+                    onLog = ::appendScanLog,
+                    onStep = ::updateScanStep
+                )
                 if (device.sdk < 21) {
                     _ui.update { it.copy(busy = false, device = device, error = device.limitsNote) }
                     return@launch
@@ -202,20 +262,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 _ui.update { it.copy(device = device) }
-                val scan = engine.scan(device) { msg ->
-                    _ui.update { it.copy(status = msg) }
-                }
+                val scan = engine.scan(
+                    device = device,
+                    onStatus = { msg -> _ui.update { it.copy(status = msg) } },
+                    onLog = ::appendScanLog,
+                    onStep = ::updateScanStep
+                )
                 _ui.update {
                     it.copy(
                         busy = false,
                         scan = scan,
                         candidates = scan.candidates,
-                        status = "Scan complete: ${scan.candidates.size} items found.",
+                        status = "Scan complete in ${it.scanElapsedSec}s: ${scan.candidates.size} items found.",
                         step = WizardStep.REVIEW
                     )
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(busy = false, error = "Scan failed: ${e.message}") }
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        error = "Scan failed: ${e.javaClass.simpleName}: ${e.message}",
+                        scanSteps = it.scanSteps.map { st ->
+                            if (st.state == ScanStepState.RUNNING) st.copy(state = ScanStepState.FAILED, detail = e.message ?: "failed") else st
+                        }
+                    )
+                }
+                appendScanLog("✕ Error: ${e.message}")
+            } finally {
+                timerJob?.cancel()
             }
         }
     }
