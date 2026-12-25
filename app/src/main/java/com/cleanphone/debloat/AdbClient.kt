@@ -1,17 +1,12 @@
 package com.cleanphone.debloat
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Color
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.security.SecureRandom
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -104,18 +99,10 @@ class CleanPhoneAdbManager private constructor(
     }
 }
 
-data class QrPairingSession(
-    val serviceName: String,
-    val password: String,
-    val payload: String,
-    val bitmap: Bitmap
-)
-
 class AdbClient(private val context: Context) {
     val manager: CleanPhoneAdbManager get() = CleanPhoneAdbManager.getInstance(context)
     private var nsdManager: NsdManager? = null
     private val listeners = mutableListOf<NsdManager.DiscoveryListener>()
-    private val qrListeners = mutableListOf<NsdManager.DiscoveryListener>()
     val discovered = CopyOnWriteArrayList<DiscoveredEndpoint>()
 
     val isConnected: Boolean
@@ -178,131 +165,6 @@ class AdbClient(private val context: Context) {
                 Result.failure(Exception(formatError(t), t))
             }
         }
-
-    fun createQrPairingSession(): QrPairingSession {
-        val rng = SecureRandom()
-        val chars = "abcdefghjkmnpqrstuvwxyz23456789"
-        val svc = "studio-" + (1..6).map { chars[rng.nextInt(chars.length)] }.joinToString("")
-        val pwd = (1..8).map { rng.nextInt(10) }.joinToString("")
-        val payload = "WIFI:T:ADB;S:$svc;P:$pwd;;"
-        val matrix = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 512, 512)
-        val bmp = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
-        for (x in 0 until 512) {
-            for (y in 0 until 512) {
-                bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
-            }
-        }
-        return QrPairingSession(svc, pwd, payload, bmp)
-    }
-
-    fun startQrPairingListener(
-        session: QrPairingSession,
-        onStatus: (String) -> Unit,
-        onPairedAndReady: (String, Int?) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        stopQrPairingListener()
-        val nsd = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: run {
-            onError("mDNS discovery unavailable on this phone.")
-            return
-        }
-        nsdManager = nsd
-        var pairedHost: String? = null
-        var handledPair = false
-        var handledConnect = false
-
-        val pairListener = object : NsdManager.DiscoveryListener {
-            override fun onStartDiscoveryFailed(type: String?, err: Int) { onError("QR pairing discovery failed ($err)") }
-            override fun onStopDiscoveryFailed(type: String?, err: Int) {}
-            override fun onDiscoveryStarted(type: String?) { onStatus("Waiting for target phone to scan QR…") }
-            override fun onDiscoveryStopped(type: String?) {}
-            override fun onServiceLost(info: NsdServiceInfo?) {}
-            override fun onServiceFound(info: NsdServiceInfo?) {
-                if (info == null || handledPair) return
-                if (!info.serviceName.contains(session.serviceName, ignoreCase = true)) return
-                @Suppress("DEPRECATION")
-                nsd.resolveService(info, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(si: NsdServiceInfo?, err: Int) {}
-                    override fun onServiceResolved(si: NsdServiceInfo?) {
-                        if (handledPair) return
-                        val host = si?.host?.hostAddress ?: return
-                        val port = si.port
-                        handledPair = true
-                        onStatus("QR scanned! Pairing with $host:$port…")
-                        Thread {
-                            try {
-                                val ok = manager.pair(host, port, session.password)
-                                if (ok) {
-                                    pairedHost = host
-                                    onStatus("Paired with $host! Finding connect port…")
-                                    // Give mDNS a brief moment; if connect listener already resolved it will trigger
-                                    Thread.sleep(1200)
-                                    if (!handledConnect) {
-                                        val match = discovered.firstOrNull {
-                                            it.host == host && it.serviceType.contains("connect")
-                                        }
-                                        if (match != null) {
-                                            handledConnect = true
-                                            onPairedAndReady(host, match.port)
-                                        } else {
-                                            onPairedAndReady(host, null)
-                                        }
-                                    }
-                                } else {
-                                    onError("QR pairing rejected by $host:$port")
-                                }
-                            } catch (t: Throwable) {
-                                onError(formatError(t))
-                            }
-                        }.start()
-                    }
-                })
-            }
-        }
-
-        val connectListener = object : NsdManager.DiscoveryListener {
-            override fun onStartDiscoveryFailed(type: String?, err: Int) {}
-            override fun onStopDiscoveryFailed(type: String?, err: Int) {}
-            override fun onDiscoveryStarted(type: String?) {}
-            override fun onDiscoveryStopped(type: String?) {}
-            override fun onServiceLost(info: NsdServiceInfo?) {}
-            override fun onServiceFound(info: NsdServiceInfo?) {
-                if (info == null || handledConnect) return
-                @Suppress("DEPRECATION")
-                nsd.resolveService(info, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(si: NsdServiceInfo?, err: Int) {}
-                    override fun onServiceResolved(si: NsdServiceInfo?) {
-                        val host = si?.host?.hostAddress ?: return
-                        val ep = DiscoveredEndpoint(si.serviceName ?: host, host, si.port, "_adb-tls-connect._tcp")
-                        discovered.removeAll { it.host == ep.host && it.port == ep.port }
-                        discovered.add(ep)
-                        val target = pairedHost
-                        if (target != null && host == target && !handledConnect) {
-                            handledConnect = true
-                            onPairedAndReady(host, si.port)
-                        }
-                    }
-                })
-            }
-        }
-
-        qrListeners.add(pairListener)
-        qrListeners.add(connectListener)
-        try {
-            nsd.discoverServices("_adb-tls-pairing._tcp", NsdManager.PROTOCOL_DNS_SD, pairListener)
-            nsd.discoverServices("_adb-tls-connect._tcp", NsdManager.PROTOCOL_DNS_SD, connectListener)
-        } catch (t: Throwable) {
-            onError(formatError(t))
-        }
-    }
-
-    fun stopQrPairingListener() {
-        val nsd = nsdManager ?: return
-        qrListeners.forEach {
-            try { nsd.stopServiceDiscovery(it) } catch (_: Exception) {}
-        }
-        qrListeners.clear()
-    }
 
     suspend fun disconnect() = withContext(Dispatchers.IO) {
         try { manager.disconnect() } catch (_: Exception) {}
