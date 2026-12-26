@@ -10,12 +10,6 @@ import java.net.URL
 
 class RulesEngine(private val context: Context) {
 
-    companion object {
-        const val UAD_URL =
-            "https://raw.githubusercontent.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/main/resources/assets/uad_lists.json"
-        private const val CACHE_FILE = "uad_lists.json"
-    }
-
     private var uadCache: Map<String, UadEntry>? = null
 
     private fun cacheFile(): File = File(context.filesDir, CACHE_FILE)
@@ -594,6 +588,10 @@ class RulesEngine(private val context: Context) {
     }
 
     companion object {
+        const val UAD_URL =
+            "https://raw.githubusercontent.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/main/resources/assets/uad_lists.json"
+        private const val CACHE_FILE = "uad_lists.json"
+
         private val KNOWN_FEEDS = setOf(
             "com.glance.internet", "com.glance.lockscreenm", "com.inmobi.weather", "com.inmobi.installer",
             "com.miui.android.fashiongallery", "com.mfashiongallery.emag", "com.heytap.pictorial",
