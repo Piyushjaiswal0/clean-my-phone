@@ -118,30 +118,40 @@ class UsbAdbTransport(private val context: Context) {
     private suspend fun requestPermission(device: UsbDevice): Boolean {
         if (usbManager.hasPermission(device)) return true
         return suspendCancellableCoroutine { cont ->
+            val appCtx = context.applicationContext
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
                     if (intent?.action == ACTION_USB_PERMISSION) {
-                        try { context.unregisterReceiver(this) } catch (_: Exception) {}
+                        try { appCtx.unregisterReceiver(this) } catch (_: Exception) {}
                         val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                         if (cont.isActive) cont.resume(granted)
                     }
                 }
             }
             val filter = IntentFilter(ACTION_USB_PERMISSION)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                context.registerReceiver(receiver, filter)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    // System UsbManager delivers permission result; RECEIVER_EXPORTED guarantees delivery on Android 13-15
+                    appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    appCtx.registerReceiver(receiver, filter)
+                }
+                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                // Explicit intent required on Android 14+ (targetSdk 34/35) when combined with FLAG_MUTABLE
+                val permIntent = Intent(ACTION_USB_PERMISSION).setPackage(appCtx.packageName)
+                val pi = PendingIntent.getBroadcast(appCtx, 0, permIntent, flags)
+                usbManager.requestPermission(device, pi)
+            } catch (t: Throwable) {
+                try { appCtx.unregisterReceiver(receiver) } catch (_: Exception) {}
+                if (cont.isActive) cont.resume(false)
+                return@suspendCancellableCoroutine
             }
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-            val pi = PendingIntent.getBroadcast(context, 0, Intent(ACTION_USB_PERMISSION), flags)
-            usbManager.requestPermission(device, pi)
             cont.invokeOnCancellation {
-                try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
+                try { appCtx.unregisterReceiver(receiver) } catch (_: Exception) {}
             }
         }
     }
@@ -149,7 +159,11 @@ class UsbAdbTransport(private val context: Context) {
     suspend fun connect(targetDevice: UsbDevice? = null): Result<String> = withContext(Dispatchers.IO) {
         ioMutex.withLock {
             disconnectLocked()
-            val device = targetDevice ?: findAdbDevices().firstOrNull()
+            val device = try {
+                targetDevice ?: findAdbDevices().firstOrNull()
+            } catch (t: Throwable) {
+                return@withLock Result.failure(Exception("USB scan failed: ${t.javaClass.simpleName}: ${t.message}", t))
+            }
                 ?: return@withLock Result.failure(
                     IllegalStateException("No USB debugging phone detected. Connect a data cable and turn on USB debugging on the other phone.")
                 )
@@ -158,7 +172,12 @@ class UsbAdbTransport(private val context: Context) {
                     IllegalStateException("Connected USB device does not expose an ADB interface. Enable USB debugging on the target phone.")
                 )
 
-            if (!requestPermission(device)) {
+            val granted = try {
+                requestPermission(device)
+            } catch (t: Throwable) {
+                return@withLock Result.failure(Exception("USB permission prompt failed: ${t.javaClass.simpleName}: ${t.message}", t))
+            }
+            if (!granted) {
                 return@withLock Result.failure(
                     IllegalStateException("USB permission denied. Tap Allow on the USB prompt and retry.")
                 )
