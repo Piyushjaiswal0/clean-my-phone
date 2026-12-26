@@ -213,6 +213,29 @@ class AdbClient(private val context: Context) {
         return base + cause
     }
 
+    private fun friendlyConnectError(t: Throwable, host: String?, port: Int?): String {
+        val raw = buildString {
+            var cur: Throwable? = t
+            while (cur != null) {
+                append(cur.javaClass.simpleName).append(' ').append(cur.message ?: "").append(' ')
+                cur = cur.cause
+            }
+        }.lowercase()
+        return when {
+            raw.contains("econnrefused") || raw.contains("connection refused") ->
+                "Could not reach ${host ?: "phone"}${if (port != null) ":$port" else ""}. Wireless debugging may have turned off or changed its port — open Connect to refresh."
+            raw.contains("timeout") || raw.contains("timed out") ->
+                "Connection timed out. Make sure both phones are on the same Wi-Fi and Wireless debugging is ON."
+            raw.contains("ssl") || raw.contains("handshake") || raw.contains("certificate") || raw.contains("unauthor") ->
+                "Pairing expired or was rejected. Tap Re-pair on the Connect screen."
+            raw.contains("unknownhost") || raw.contains("noroutetohost") || raw.contains("network is unreachable") ->
+                "Phone is not reachable on this Wi-Fi. Check the IP address and Wi-Fi connection."
+            raw.contains("eof") || raw.contains("broken pipe") || raw.contains("connection reset") || raw.contains("socket closed") ->
+                "ADB connection dropped. Tap Reconnect or toggle Wireless debugging off and on."
+            else -> t.message?.takeIf { it.isNotBlank() } ?: "Could not connect over ADB. Check Wireless debugging and try again."
+        }
+    }
+
     suspend fun pair(host: String, port: Int, pairingCode: String): Result<Boolean> =
         withContext(Dispatchers.IO) {
             try {
@@ -220,7 +243,7 @@ class AdbClient(private val context: Context) {
                 if (!ok) Result.failure(IllegalStateException("Pairing rejected. Check the 6-digit code and pairing port."))
                 else Result.success(true)
             } catch (t: Throwable) {
-                Result.failure(Exception(formatError(t), t))
+                Result.failure(Exception(friendlyConnectError(t, host.trim(), port), t))
             }
         }
 
@@ -249,18 +272,18 @@ class AdbClient(private val context: Context) {
                             return@withLock Result.success(true)
                         }
                     } catch (_: Throwable) {
-                        // fall through to report original error clearly
+                        // fall through to report friendly error
                     } finally {
                         manager.setApi(Build.VERSION.SDK_INT)
                     }
                     notifyConnected(false)
                     return@withLock Result.failure(
-                        Exception("${formatError(firstErr)} — check that Wireless debugging is ON and Connect Port matches the main screen (not the pairing popup).", firstErr)
+                        Exception(friendlyConnectError(firstErr, h, port), firstErr)
                     )
                 }
                 notifyConnected(false)
                 Result.failure(
-                    Exception("Connection returned false for $h:$port. Confirm pairing succeeded and Connect Port matches the main Wireless debugging screen.")
+                    Exception("Could not connect to $h:$port. Confirm pairing succeeded and Connect Port matches the main Wireless debugging screen.")
                 )
             }
         }
@@ -273,7 +296,7 @@ class AdbClient(private val context: Context) {
                     val ok = manager.autoConnect(context, timeoutMs)
                     if (!ok) {
                         notifyConnected(false)
-                        Result.failure(IllegalStateException("No paired Wireless Debugging service found. Enable Wireless Debugging and pair first."))
+                        Result.failure(IllegalStateException("No active Wireless Debugging service found. Turn on Wireless debugging and tap Connect."))
                     } else {
                         lastWasLocalAuto = true
                         lastHost = "127.0.0.1"
@@ -282,7 +305,7 @@ class AdbClient(private val context: Context) {
                     }
                 } catch (t: Throwable) {
                     notifyConnected(false)
-                    Result.failure(Exception(formatError(t), t))
+                    Result.failure(Exception(friendlyConnectError(t, "127.0.0.1", null), t))
                 }
             }
         }

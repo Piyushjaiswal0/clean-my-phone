@@ -25,7 +25,7 @@ Built from the `android-debloat-prompt` (`2026-12-18.2`, [beebom-team/android-de
 Grab **`cleanMyPhone-1.0.0.apk`** from the [Releases page](https://github.com/Piyushjaiswal0/clean-my-phone/releases/latest) and install it on Android 8.0+ (`SDK 26+`).
 
 - Full step-by-step guide: **[docs/HOW_TO_DEBLOAT.md](docs/HOW_TO_DEBLOAT.md)**
-- Debug-signed APK (`com.cleanphone.debloat.debug`) · Version `1.0.0` · `minSdk 26` / `targetSdk 35`.
+- Package ID: `io.github.piyushjaiswal0.cleanphone` (`.debug` for debug builds) · Version `1.0.0` · `minSdk 26` / `targetSdk 35` · R8-minified Release `.aab` also built in CI.
 
 ---
 
@@ -55,7 +55,7 @@ Grab **`cleanMyPhone-1.0.0.apk`** from the [Releases page](https://github.com/Pi
 
 ## Windows & Linux Desktop Port
 
-A zero-dependency Python 3 CLI port lives at [`desktop/cleanmyphone.py`](desktop/cleanmyphone.py) and works on **Windows** and **Linux** using Google's official [`adb`](https://developer.android.com/tools/releases/platform-tools) binary and the same bundled `uad_lists.json` safety rules:
+A zero-dependency Python 3 CLI port lives at [`desktop/cleanmyphone.py`](desktop/cleanmyphone.py) and works on **Windows** and **Linux** using Google's official [`adb`](https://developer.android.com/tools/releases/platform-tools) binary. It downloads `uad_lists.json` on first run to `~/.cleanphone/uad_lists.json` and applies the same Hard Denylist safety rules:
 
 ```bash
 # Scan connected phone and list safe removal candidates
@@ -80,20 +80,21 @@ app/src/main/java/com/cleanphone/debloat/
 ├── AdbClient.kt          # Wi-Fi/TLS ADB client, mDNS discovery, auto-reconnect
 ├── UsbAdbTransport.kt    # Phone-to-phone ADB-over-USB Host transport
 ├── DebloatEngine.kt      # 7-step scan, execution, fallbacks, report & rollback writer
-├── RulesEngine.kt        # UAD-ng loader, Hard Denylist, brand safety & dependency checks
+├── RulesEngine.kt        # On-demand UAD-ng downloader/cache, Hard Denylist & dependency checks
 ├── Models.kt             # Data models and wizard step enums
 ├── Theme.kt              # Matte graphite Material 3 tokens & shared components
 ├── MainViewModel.kt      # App state, saved devices, zip backup, key reset/delete-all
 └── MainActivity.kt       # Compose screens
-app/src/main/assets/
-└── uad_lists.json        # Bundled offline UAD-ng package database
+app/src/main/res/
+├── mipmap-*/             # Lightweight WebP launcher icons
+└── xml/device_filter.xml # ADB USB interface filter (255/66/1)
 desktop/
 └── cleanmyphone.py       # Windows & Linux zero-dependency Python CLI port
 docs/
 ├── HOW_TO_DEBLOAT.md     # Step-by-step guide for any Android phone
 └── images/               # UI reference previews
 .github/workflows/
-└── build-apk.yml         # CI build + automated GitHub Release on v* tags
+└── build-apk.yml         # CI Debug APK + R8 Release AAB + automated tag Releases
 ```
 
 ---

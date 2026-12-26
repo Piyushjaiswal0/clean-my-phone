@@ -383,17 +383,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val port = s.connectPort.toIntOrNull()
         viewModelScope.launch {
             _ui.update { it.copy(busy = true, error = null, status = "Reconnecting over ADB...") }
-            val res = when {
-                s.mode == ConnectionMode.USB_OTG -> adb.connectUsb().map { true }
-                s.mode == ConnectionMode.THIS_PHONE && port == null -> adb.autoConnectLocal(6000)
-                s.host.isNotBlank() && port != null -> adb.connect(s.host, port)
-                s.host.isNotBlank() && s.mode == ConnectionMode.ANOTHER_PHONE -> adb.connect(s.host, 5555)
-                else -> Result.failure(IllegalStateException("Open Connect to enter IP and port."))
-            }
-            res.onSuccess {
-                _ui.update { it.copy(busy = false, isConnected = true, error = null, status = "Connected") }
-            }.onFailure { err ->
-                _ui.update { it.copy(busy = false, isConnected = false, error = err.message ?: "Reconnect failed") }
+            try {
+                val res = when {
+                    s.mode == ConnectionMode.USB_OTG -> adb.connectUsb().map { true }
+                    s.mode == ConnectionMode.THIS_PHONE -> {
+                        if (port != null) {
+                            val direct = adb.connect(s.host, port)
+                            if (direct.isSuccess) direct else adb.autoConnectLocal(6000)
+                        } else {
+                            adb.autoConnectLocal(6000)
+                        }
+                    }
+                    s.host.isNotBlank() && port != null -> adb.connect(s.host, port)
+                    s.host.isNotBlank() && s.mode == ConnectionMode.ANOTHER_PHONE -> adb.connect(s.host, 5555)
+                    else -> Result.failure(IllegalStateException("Open Connect to enter IP and port."))
+                }
+                res.onSuccess {
+                    _ui.update { it.copy(busy = false, isConnected = true, error = null, status = "Connected") }
+                }.onFailure { err ->
+                    _ui.update {
+                        it.copy(
+                            busy = false,
+                            isConnected = false,
+                            error = err.message ?: "Could not reconnect. Open Connect to check port."
+                        )
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        isConnected = false,
+                        error = t.message ?: "Could not reconnect. Open Connect and try again."
+                    )
+                }
             }
         }
     }

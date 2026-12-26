@@ -11,9 +11,24 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -976,11 +991,9 @@ private fun SettingsScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
         item {
             GroupedCard {
                 Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Text("Version 1.0.0", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
-                    Text("By PJ · Piyush Jaiswal", fontSize = 12.sp, color = Palette.TextSecondary)
                 }
                 CardDivider()
                 Column(
@@ -2080,26 +2093,44 @@ private fun ApplySortingStage(s: UiState) {
         ?: s.logs.firstOrNull()?.action?.label
         ?: ""
     val isUninstall = activeActionRaw.contains("uninstall") || activeActionRaw.isBlank()
-    val animKey = "${s.progressCurrent}-$activeName-$isUninstall"
+    val targetColor by animateColorAsState(
+        targetValue = if (isUninstall) Palette.Danger else Palette.Warn,
+        animationSpec = tween(220),
+        label = "targetColor"
+    )
+    val targetBg by animateColorAsState(
+        targetValue = if (isUninstall) Palette.DangerBg else Palette.WarnBg,
+        animationSpec = tween(220),
+        label = "targetBg"
+    )
 
-    val progress = remember { Animatable(0f) }
-    val ease = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    // Smooth continuous arc pulse while busy (never snaps abruptly when fast ADB calls finish)
+    val infinite = rememberInfiniteTransition(label = "sortFlow")
+    val flow by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "flow"
+    )
+    val targetBiasX by animateFloatAsState(
+        targetValue = if (isUninstall) -68f else 68f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "biasX"
+    )
 
-    LaunchedEffect(animKey, s.busy) {
-        if (s.busy && s.progressTotal > 0) {
-            progress.snapTo(0f)
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 850, easing = ease)
-            )
-        } else {
-            progress.snapTo(0f)
-        }
-    }
-
-    val p = progress.value
-    val targetColor = if (isUninstall) Palette.Danger else Palette.Warn
-    val targetBg = if (isUninstall) Palette.DangerBg else Palette.WarnBg
+    val trashScale by animateFloatAsState(
+        targetValue = if (s.busy && isUninstall) 1.03f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "trashScale"
+    )
+    val lockScale by animateFloatAsState(
+        targetValue = if (s.busy && !isUninstall) 1.03f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "lockScale"
+    )
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -2111,56 +2142,71 @@ private fun ApplySortingStage(s: UiState) {
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Animated drop zone showing active app icon + name moving into its sorted chamber
+            // Smooth drop stage: app icon + name transitions cleanly while a dot glides into the active chamber
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(148.dp)
+                    .height(152.dp)
                     .background(Palette.Well, RoundedCornerShape(14.dp))
                     .border(1.dp, Palette.Hairline, RoundedCornerShape(14.dp))
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 if (s.busy) {
-                    val shiftX = (if (isUninstall) -72f else 72f) * p
-                    val shiftY = 58f * p
-                    val tileScale = 1f - (0.38f * p)
-                    val tileAlpha = if (p < 0.78f) 1f else ((1f - p) / 0.22f).coerceIn(0f, 1f)
-
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    // Gliding droplet indicator along the path to Trash (left) or Locked (right)
+                    Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .graphicsLayer {
-                                translationX = shiftX * density
-                                translationY = shiftY * density
-                                scaleX = tileScale
-                                scaleY = tileScale
-                                alpha = tileAlpha
+                                translationX = targetBiasX * flow * density
+                                translationY = (54f + 44f * flow) * density
+                                scaleX = 1f - 0.35f * flow
+                                scaleY = 1f - 0.35f * flow
+                                alpha = (1f - flow * 0.85f).coerceIn(0f, 1f)
                             }
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .background(targetBg, RoundedCornerShape(14.dp))
-                                .border(1.dp, targetColor.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            .size(10.dp)
+                            .background(targetColor, CircleShape)
+                    )
+
+                    AnimatedContent(
+                        targetState = Triple(s.progressCurrent, activeName, isUninstall),
+                        transitionSpec = {
+                            (slideInVertically(tween(240, easing = FastOutSlowInEasing)) { -it / 3 } +
+                                scaleIn(initialScale = 0.92f, animationSpec = tween(240)) +
+                                fadeIn(tween(200))) togetherWith
+                                (slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 2 } +
+                                    scaleOut(targetScale = 0.78f, animationSpec = tween(220)) +
+                                    fadeOut(tween(180)))
+                        },
+                        label = "activeApp",
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    ) { (_, name, uninstalling) ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = if (isUninstall) Icons.Rounded.DeleteOutline else Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = targetColor,
-                                modifier = Modifier.size(22.dp)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .background(targetBg, RoundedCornerShape(14.dp))
+                                    .border(1.dp, targetColor.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            ) {
+                                Icon(
+                                    imageVector = if (uninstalling) Icons.Rounded.DeleteOutline else Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = targetColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Text(
+                                text = name,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Palette.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = activeName,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Palette.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 } else {
                     Column(
@@ -2198,18 +2244,38 @@ private fun ApplySortingStage(s: UiState) {
             }
 
             // Sorted Chambers row: Trash (dustbin) vs Locked
+            val trashBg by animateColorAsState(
+                targetValue = if (s.busy && isUninstall) Palette.DangerBg else Palette.Well,
+                animationSpec = tween(220),
+                label = "trashBg"
+            )
+            val trashBorder by animateColorAsState(
+                targetValue = if (s.busy && isUninstall) Palette.Danger.copy(alpha = 0.55f) else Palette.Hairline,
+                animationSpec = tween(220),
+                label = "trashBorder"
+            )
+            val lockBg by animateColorAsState(
+                targetValue = if (s.busy && !isUninstall) Palette.WarnBg else Palette.Well,
+                animationSpec = tween(220),
+                label = "lockBg"
+            )
+            val lockBorder by animateColorAsState(
+                targetValue = if (s.busy && !isUninstall) Palette.Warn.copy(alpha = 0.55f) else Palette.Hairline,
+                animationSpec = tween(220),
+                label = "lockBorder"
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (s.busy && isUninstall) Palette.DangerBg else Palette.Well,
-                    border = BorderStroke(
-                        1.dp,
-                        if (s.busy && isUninstall) Palette.Danger.copy(alpha = 0.55f) else Palette.Hairline
-                    ),
-                    modifier = Modifier.weight(1f)
+                    color = trashBg,
+                    border = BorderStroke(1.dp, trashBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .graphicsLayer { scaleX = trashScale; scaleY = trashScale }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2240,12 +2306,11 @@ private fun ApplySortingStage(s: UiState) {
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (s.busy && !isUninstall) Palette.WarnBg else Palette.Well,
-                    border = BorderStroke(
-                        1.dp,
-                        if (s.busy && !isUninstall) Palette.Warn.copy(alpha = 0.55f) else Palette.Hairline
-                    ),
-                    modifier = Modifier.weight(1f)
+                    color = lockBg,
+                    border = BorderStroke(1.dp, lockBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .graphicsLayer { scaleX = lockScale; scaleY = lockScale }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2281,6 +2346,11 @@ private fun ApplySortingStage(s: UiState) {
 @Composable
 private fun ApplyScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     val failedWithFallback = s.logs.count { !it.success && it.fallbackAction != null }
+    val smoothProgress by animateFloatAsState(
+        targetValue = if (s.progressTotal > 0) (s.progressCurrent.toFloat() / s.progressTotal.toFloat()).coerceIn(0f, 1f) else 0f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "applyProgress"
+    )
 
     Column(
         modifier = Modifier
@@ -2291,7 +2361,7 @@ private fun ApplyScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
         if (s.progressTotal > 0) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 LinearProgressIndicator(
-                    progress = { (s.progressCurrent.toFloat() / s.progressTotal.toFloat()).coerceIn(0f, 1f) },
+                    progress = { smoothProgress },
                     color = Palette.Good,
                     trackColor = Palette.SurfaceRaised,
                     modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp))
