@@ -2,9 +2,9 @@
 
 [![Build APK](https://github.com/Piyushjaiswal0/clean-my-phone/actions/workflows/build-apk.yml/badge.svg)](https://github.com/Piyushjaiswal0/clean-my-phone/actions/workflows/build-apk.yml)
 [![Release](https://img.shields.io/github/v/release/Piyushjaiswal0/clean-my-phone)](https://github.com/Piyushjaiswal0/clean-my-phone/releases/latest)
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Safely remove preinstalled bloatware, lock-screen ads, and noisy app stores from any Android phone over ADB — **on the same phone**, **over Wi-Fi**, **via a USB-C / OTG cable**, or from **Windows / Linux**. Everything stays local, offline, and reversible.
+Safely remove preinstalled bloatware, lock-screen ads, and noisy app stores from any Android phone over ADB — **on the same phone**, **over Wi-Fi**, **via a USB-C / OTG cable**, or from **Windows / Linux**. Everything stays local and reversible.
 
 Built from the `android-debloat-prompt` (`2026-12-18.2`, [beebom-team/android-debloat-prompt](https://github.com/beebom-team/android-debloat-prompt)) and inspired by [CleanYourTV](https://github.com/Gathin23/cleanyourtv).
 
@@ -35,8 +35,8 @@ Grab **`cleanMyPhone-1.0.0.apk`** from the [Releases page](https://github.com/Pi
   - **This phone** — Wireless Debugging pairing + auto-connect on Android 11+ (no PC needed).
   - **Another phone (Wi-Fi)** — mDNS discovery (`_adb-tls-connect._tcp`, `_adb-tls-pairing._tcp`), TLS pairing, or direct TCP `5555`.
   - **USB cable (OTG)** — phone-to-phone ADB-over-USB Host transport using `UsbManager` (data cable + OTG required).
-- **Safe, offline classification**
-  - Bundles `uad_lists.json` (~1.64 MB from [Universal Android Debloater NG](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation)).
+- **Safe, offline-cached classification**
+  - Downloads `uad_lists.json` (~1.64 MB from [Universal Android Debloater NG](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation)) on demand in **App settings → UAD-ng database** and caches it locally (keeps built-in Glance/ad & safety rules even without internet).
   - **Hard Denylist** for core Android, Play Store/Services, WebView, camera, gallery, telephony, VoLTE/VoWiFi, biometrics, lock screen, and emergency alerts.
   - Brand keep lists for Samsung, vivo/iQOO, OPPO/realme/OnePlus, Xiaomi/Redmi/POCO, and Motorola.
   - Dependency checks against staying packages before anything runs.
@@ -115,8 +115,9 @@ gradle assembleDebug --no-daemon
 
 | Component | Licence |
 |---|---|
-| [libadb-android 3.1.1](https://github.com/MuntashirAkon/libadb-android) | GPL-3.0-or-later / Apache-2.0 (includes LGPL dep `spake2`) |
-| [Universal Android Debloater NG](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation) (`uad_lists.json`) | GPL-3.0 |
+| CleanPhone source | **MIT** |
+| [libadb-android 3.1.1](https://github.com/MuntashirAkon/libadb-android) | Apache-2.0 option (includes LGPL dep `spake2`) |
+| [Universal Android Debloater NG](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation) (`uad_lists.json`) | GPL-3.0 (downloaded on demand, **not bundled**) |
 | BouncyCastle `1.81` | Bouncy Castle Licence (MIT-style) |
 | Conscrypt `2.5.3` | Apache-2.0 |
 | `kotlinx-coroutines-android 1.9.0` | Apache-2.0 |

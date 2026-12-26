@@ -1,42 +1,95 @@
 package com.cleanphone.debloat
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.BufferedReader
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 class RulesEngine(private val context: Context) {
 
+    companion object {
+        const val UAD_URL =
+            "https://raw.githubusercontent.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/main/resources/assets/uad_lists.json"
+        private const val CACHE_FILE = "uad_lists.json"
+    }
+
     private var uadCache: Map<String, UadEntry>? = null
+
+    private fun cacheFile(): File = File(context.filesDir, CACHE_FILE)
+
+    fun cachedDatabaseCount(): Int = loadUadList().size
+
+    fun clearCache() {
+        uadCache = null
+        cacheFile().delete()
+    }
+
+    suspend fun downloadDatabase(): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL(UAD_URL).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 25_000
+                requestMethod = "GET"
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return@withContext Result.failure(IllegalStateException("Download failed (HTTP $code)."))
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val root = JSONObject(body)
+            val count = root.length()
+            if (count < 100) {
+                return@withContext Result.failure(IllegalStateException("Downloaded database looks incomplete ($count entries)."))
+            }
+            cacheFile().writeText(body)
+            uadCache = parseUad(body)
+            Result.success(count)
+        } catch (t: Throwable) {
+            Result.failure(Exception("Could not download UAD-ng database: ${t.message}", t))
+        }
+    }
+
+    private fun parseUad(raw: String): Map<String, UadEntry> {
+        val map = HashMap<String, UadEntry>(4000)
+        val root = JSONObject(raw)
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val pkg = keys.next()
+            val obj = root.optJSONObject(pkg) ?: continue
+            val deps = mutableListOf<String>()
+            obj.optJSONArray("dependencies")?.let { arr ->
+                for (i in 0 until arr.length()) deps.add(arr.optString(i))
+            }
+            val neededBy = mutableListOf<String>()
+            obj.optJSONArray("neededBy")?.let { arr ->
+                for (i in 0 until arr.length()) neededBy.add(arr.optString(i))
+            }
+            map[pkg.lowercase()] = UadEntry(
+                packageName = pkg,
+                list = obj.optString("list", ""),
+                description = obj.optString("description", ""),
+                dependencies = deps,
+                neededBy = neededBy,
+                removal = obj.optString("removal", "")
+            )
+        }
+        return map
+    }
 
     fun loadUadList(): Map<String, UadEntry> {
         uadCache?.let { return it }
-        val map = HashMap<String, UadEntry>(4000)
-        try {
-            val raw = context.assets.open("uad_lists.json").bufferedReader().use(BufferedReader::readText)
-            val root = JSONObject(raw)
-            val keys = root.keys()
-            while (keys.hasNext()) {
-                val pkg = keys.next()
-                val obj = root.optJSONObject(pkg) ?: continue
-                val deps = mutableListOf<String>()
-                obj.optJSONArray("dependencies")?.let { arr ->
-                    for (i in 0 until arr.length()) deps.add(arr.optString(i))
-                }
-                val neededBy = mutableListOf<String>()
-                obj.optJSONArray("neededBy")?.let { arr ->
-                    for (i in 0 until arr.length()) neededBy.add(arr.optString(i))
-                }
-                map[pkg.lowercase()] = UadEntry(
-                    packageName = pkg,
-                    list = obj.optString("list", ""),
-                    description = obj.optString("description", ""),
-                    dependencies = deps,
-                    neededBy = neededBy,
-                    removal = obj.optString("removal", "")
-                )
+        val file = cacheFile()
+        val map = if (file.exists()) {
+            try {
+                parseUad(file.readText())
+            } catch (_: Exception) {
+                emptyMap()
             }
-        } catch (_: Exception) {
-            // graceful fallback to built-in rules
+        } else {
+            emptyMap()
         }
         uadCache = map
         return map

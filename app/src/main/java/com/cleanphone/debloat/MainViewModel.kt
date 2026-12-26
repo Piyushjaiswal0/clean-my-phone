@@ -69,7 +69,9 @@ data class UiState(
     val savedDevices: List<SavedDevice> = emptyList(),
     val activeDeviceId: String? = null,
     val showLeftoversWaitingSheet: Boolean = false,
-    val usbDeviceNames: List<String> = emptyList()
+    val usbDeviceNames: List<String> = emptyList(),
+    val uadCount: Int = 0,
+    val uadDownloading: Boolean = false
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -91,7 +93,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val fp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 adb.getCertFingerprint()
             }
-            _ui.update { it.copy(certFingerprint = fp) }
+            val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                rules.cachedDatabaseCount()
+            }
+            _ui.update { it.copy(certFingerprint = fp, uadCount = count) }
+        }
+    }
+
+    fun downloadUadDatabase() {
+        if (_ui.value.uadDownloading) return
+        viewModelScope.launch {
+            _ui.update { it.copy(uadDownloading = true, error = null, status = "Downloading UAD-ng package database...") }
+            val res = rules.downloadDatabase()
+            res.onSuccess { count ->
+                _ui.update {
+                    it.copy(
+                        uadDownloading = false,
+                        uadCount = count,
+                        status = "UAD-ng database ready ($count packages)."
+                    )
+                }
+            }.onFailure { err ->
+                _ui.update {
+                    it.copy(
+                        uadDownloading = false,
+                        error = err.message ?: "Database download failed."
+                    )
+                }
+            }
         }
     }
 
@@ -274,6 +303,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val newFp = adb.resetKey()
             val app = getApplication<Application>()
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                rules.clearCache()
                 File(app.filesDir, "rollback_history.json").delete()
                 File(app.filesDir, "exports").deleteRecursively()
             }

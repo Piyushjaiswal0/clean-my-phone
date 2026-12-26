@@ -12,11 +12,16 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-UAD_PATH = ROOT / "app" / "src" / "main" / "assets" / "uad_lists.json"
+UAD_URL = (
+    "https://raw.githubusercontent.com/Universal-Debloater-Alliance/"
+    "universal-android-debloater-next-generation/main/resources/assets/uad_lists.json"
+)
+CACHE_DIR = Path.home() / ".cleanphone"
+UAD_PATH = CACHE_DIR / "uad_lists.json"
 HISTORY_FILE = Path("rollback_history.json")
 ROLLBACK_SH = Path("rollback.sh")
 ROLLBACK_BAT = Path("rollback.bat")
@@ -143,10 +148,19 @@ def pick_device(adb: str, serial: str | None) -> str:
 
 def load_uad() -> dict:
     if not UAD_PATH.exists():
-        print(f"WARNING: {UAD_PATH} missing; falling back to built-in Glance/ad rules only.")
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            print(f"Downloading UAD-ng database to {UAD_PATH}...")
+            urllib.request.urlretrieve(UAD_URL, UAD_PATH)
+        except Exception as e:
+            print(f"WARNING: Could not download UAD-ng database ({e}); using built-in Glance/ad rules only.")
+            return {}
+    try:
+        raw = json.loads(UAD_PATH.read_text(encoding="utf-8"))
+        return {k.lower(): v for k, v in raw.items()}
+    except Exception as e:
+        print(f"WARNING: Failed to read {UAD_PATH} ({e}); using built-in rules only.")
         return {}
-    raw = json.loads(UAD_PATH.read_text(encoding="utf-8"))
-    return {k.lower(): v for k, v in raw.items()}
 
 
 def is_hard_denied(pkg: str) -> bool:

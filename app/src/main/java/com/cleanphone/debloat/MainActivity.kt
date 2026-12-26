@@ -983,8 +983,27 @@ private fun SettingsScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Bundled database", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
-                    MonoWell("uad_lists.json · Universal Android Debloater NG")
+                    Text("UAD-ng database", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
+                    MonoWell(
+                        when {
+                            s.uadDownloading -> "Downloading uad_lists.json from GitHub..."
+                            s.uadCount > 0 -> "Cached offline · ${s.uadCount} packages (UAD-ng)"
+                            else -> "Not downloaded yet · using built-in safety rules"
+                        }
+                    )
+                    OutlinePillButton(
+                        text = when {
+                            s.uadDownloading -> "Downloading..."
+                            s.uadCount > 0 -> "Update database"
+                            else -> "Download database"
+                        },
+                        enabled = !s.uadDownloading,
+                        onClick = {
+                            tap()
+                            vm.downloadUadDatabase()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 CardDivider()
                 Column(
@@ -1104,9 +1123,11 @@ private fun SettingsScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
             ) {
                 Text("Licences", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
                 GroupedCard {
-                    LicenceRow("libadb-android 3.1.1", "MuntashirAkon · GPL-3.0-or-later / Apache-2.0 (LGPL dep: spake2)")
+                    LicenceRow("CleanPhone", "MIT Licence · Copyright (c) 2026 Piyush Jaiswal")
                     CardDivider()
-                    LicenceRow("Universal Android Debloater NG", "uad_lists.json · GPL-3.0")
+                    LicenceRow("libadb-android 3.1.1", "MuntashirAkon · Apache-2.0 option (LGPL dep: spake2)")
+                    CardDivider()
+                    LicenceRow("Universal Android Debloater NG", "uad_lists.json · GPL-3.0 (downloaded on demand, not bundled)")
                     CardDivider()
                     LicenceRow("BouncyCastle 1.81", "Bouncy Castle Licence (MIT-style)")
                     CardDivider()
@@ -1135,13 +1156,13 @@ private fun SettingsScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
             ) {
                 Text("Privacy", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
                 Text(
-                    "Nothing leaves your phone on its own. CleanPhone connects directly to your phone or another phone on your local Wi-Fi over ADB.",
+                    "Nothing leaves your phone on its own. CleanPhone connects directly to your phone or another phone over local Wi-Fi ADB or USB OTG.",
                     fontSize = 14.sp,
                     color = Palette.TextSecondary,
                     lineHeight = 20.sp
                 )
                 Text(
-                    "The bundled UAD-ng database stays offline inside the app. Your ADB key, paired devices, restore history, and exports are stored only in app-private storage.",
+                    "The UAD-ng package database is downloaded from GitHub only when you tap Download/Update database, and then cached locally in app-private storage along with your ADB key, saved devices, restore history, and exports.",
                     fontSize = 14.sp,
                     color = Palette.TextSecondary,
                     lineHeight = 20.sp
