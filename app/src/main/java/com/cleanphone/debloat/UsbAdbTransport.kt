@@ -39,8 +39,9 @@ import kotlin.coroutines.resume
  */
 class UsbAdbTransport(private val context: Context) {
 
+    private val actionUsbPermission = "${context.packageName}.USB_PERMISSION"
+
     companion object {
-        private const val ACTION_USB_PERMISSION = "com.cleanphone.debloat.USB_PERMISSION"
         private const val ADB_CLASS = 0xFF
         private const val ADB_SUBCLASS = 0x42
         private const val ADB_PROTOCOL = 0x01
@@ -121,14 +122,14 @@ class UsbAdbTransport(private val context: Context) {
             val appCtx = context.applicationContext
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
-                    if (intent?.action == ACTION_USB_PERMISSION) {
+                    if (intent?.action == actionUsbPermission) {
                         try { appCtx.unregisterReceiver(this) } catch (_: Exception) {}
                         val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                         if (cont.isActive) cont.resume(granted)
                     }
                 }
             }
-            val filter = IntentFilter(ACTION_USB_PERMISSION)
+            val filter = IntentFilter(actionUsbPermission)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     // System UsbManager delivers permission result; RECEIVER_EXPORTED guarantees delivery on Android 13-15
@@ -142,7 +143,7 @@ class UsbAdbTransport(private val context: Context) {
                     PendingIntent.FLAG_UPDATE_CURRENT
                 }
                 // Explicit intent required on Android 14+ (targetSdk 34/35) when combined with FLAG_MUTABLE
-                val permIntent = Intent(ACTION_USB_PERMISSION).setPackage(appCtx.packageName)
+                val permIntent = Intent(actionUsbPermission).setPackage(appCtx.packageName)
                 val pi = PendingIntent.getBroadcast(appCtx, 0, permIntent, flags)
                 usbManager.requestPermission(device, pi)
             } catch (t: Throwable) {

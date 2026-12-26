@@ -975,8 +975,12 @@ private fun SettingsScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
 
         item {
             GroupedCard {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text("Version 1.0.0", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
+                    Text("By PJ · Piyush Jaiswal", fontSize = 12.sp, color = Palette.TextSecondary)
                 }
                 CardDivider()
                 Column(
