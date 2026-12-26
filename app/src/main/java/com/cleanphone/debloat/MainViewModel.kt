@@ -68,7 +68,8 @@ data class UiState(
     val lastCheckedLabel: String = "",
     val savedDevices: List<SavedDevice> = emptyList(),
     val activeDeviceId: String? = null,
-    val showLeftoversWaitingSheet: Boolean = false
+    val showLeftoversWaitingSheet: Boolean = false,
+    val usbDeviceNames: List<String> = emptyList()
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -307,6 +308,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         adb.stopDiscovery()
     }
 
+    fun refreshUsbDevices() {
+        val list = adb.findUsbDevices().map { d ->
+            val label = d.productName?.takeIf { it.isNotBlank() } ?: "USB ADB device"
+            "$label (${d.vendorId}:${d.productId})"
+        }
+        _ui.update { it.copy(usbDeviceNames = list) }
+    }
+
+    fun connectUsb() {
+        if (_ui.value.busy) return
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, status = "Requesting USB permission & connecting...") }
+            val res = adb.connectUsb()
+            res.onSuccess { label ->
+                upsertSavedDevice("usb", "", ConnectionMode.USB_OTG)
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        isConnected = true,
+                        host = "usb",
+                        connectPort = "",
+                        status = "Connected over USB ($label)",
+                        step = WizardStep.SCAN
+                    )
+                }
+                runScan()
+            }.onFailure { err ->
+                refreshUsbDevices()
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        isConnected = false,
+                        error = err.message ?: "USB connection failed"
+                    )
+                }
+            }
+        }
+    }
+
     fun reconnect() {
         if (_ui.value.busy) return
         val s = _ui.value
@@ -314,6 +354,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _ui.update { it.copy(busy = true, error = null, status = "Reconnecting over ADB...") }
             val res = when {
+                s.mode == ConnectionMode.USB_OTG -> adb.connectUsb().map { true }
                 s.mode == ConnectionMode.THIS_PHONE && port == null -> adb.autoConnectLocal(6000)
                 s.host.isNotBlank() && port != null -> adb.connect(s.host, port)
                 s.host.isNotBlank() && s.mode == ConnectionMode.ANOTHER_PHONE -> adb.connect(s.host, 5555)
@@ -494,16 +535,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setMode(mode: ConnectionMode) {
         prefs.edit().putString("last_mode", mode.name).apply()
         _ui.update {
-            val newHost = if (mode == ConnectionMode.THIS_PHONE) "127.0.0.1" else {
-                prefs.getString("last_host", "")?.takeIf { h -> h != "127.0.0.1" } ?: ""
+            val newHost = when (mode) {
+                ConnectionMode.THIS_PHONE -> "127.0.0.1"
+                ConnectionMode.USB_OTG -> "usb"
+                ConnectionMode.ANOTHER_PHONE -> prefs.getString("last_host", "")?.takeIf { h -> h != "127.0.0.1" && h != "usb" } ?: ""
             }
             it.copy(
                 mode = mode,
                 host = newHost,
-                showPairing = !it.pairedHosts.contains(newHost),
+                showPairing = mode != ConnectionMode.USB_OTG && !it.pairedHosts.contains(newHost),
                 error = null
             )
         }
+        if (mode == ConnectionMode.USB_OTG) refreshUsbDevices()
     }
 
     fun updateHost(v: String) = _ui.update { it.copy(host = v) }

@@ -11,6 +11,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -1100,13 +1104,15 @@ private fun SettingsScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
             ) {
                 Text("Licences", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
                 GroupedCard {
-                    LicenceRow("libadb-android 3.1.1", "MuntashirAkon · GPL-3.0 / Apache-2.0")
+                    LicenceRow("libadb-android 3.1.1", "MuntashirAkon · GPL-3.0-or-later / Apache-2.0 (LGPL dep: spake2)")
                     CardDivider()
                     LicenceRow("Universal Android Debloater NG", "uad_lists.json · GPL-3.0")
                     CardDivider()
-                    LicenceRow("BouncyCastle 1.81", "MIT Licence")
+                    LicenceRow("BouncyCastle 1.81", "Bouncy Castle Licence (MIT-style)")
                     CardDivider()
                     LicenceRow("Conscrypt 2.5.3", "Apache-2.0")
+                    CardDivider()
+                    LicenceRow("kotlinx-coroutines-android 1.9.0", "Apache-2.0")
                     CardDivider()
                     LicenceRow("Jetpack Compose & AndroidX", "Apache-2.0")
                 }
@@ -1376,16 +1382,62 @@ private fun ConnectScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                             onClick = { tap(); vm.setMode(ConnectionMode.ANOTHER_PHONE) },
                             label = { Text("Another phone", fontSize = 12.sp) }
                         )
+                        FilterChip(
+                            selected = s.mode == ConnectionMode.USB_OTG,
+                            onClick = { tap(); vm.setMode(ConnectionMode.USB_OTG) },
+                            label = { Text("USB cable", fontSize = 12.sp) }
+                        )
                     }
                     Text(
-                        if (s.mode == ConnectionMode.THIS_PHONE)
-                            "Android 11+: Developer options → Wireless debugging → Pair device with pairing code (use split-screen)."
-                        else
-                            "Keep both phones on the same Wi-Fi. Enable Wireless debugging on the target phone.",
+                        when (s.mode) {
+                            ConnectionMode.THIS_PHONE ->
+                                "Android 11+: Developer options → Wireless debugging → Pair device with pairing code (use split-screen)."
+                            ConnectionMode.ANOTHER_PHONE ->
+                                "Keep both phones on the same Wi-Fi. Enable Wireless debugging on the target phone."
+                            ConnectionMode.USB_OTG ->
+                                "Connect both phones with a USB-C data cable (or OTG adapter). Turn on USB debugging on the target phone and tap Allow on both prompts."
+                        },
                         fontSize = 12.sp,
                         color = Palette.TextSecondary,
                         lineHeight = 17.sp
                     )
+                }
+            }
+        }
+
+        if (s.mode == ConnectionMode.USB_OTG) {
+            item {
+                LaunchedEffect(Unit) { vm.refreshUsbDevices() }
+                GroupedCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("USB debugging device", fontWeight = FontWeight.Medium, fontSize = 15.sp, color = Palette.TextPrimary)
+                        if (s.usbDeviceNames.isEmpty()) {
+                            Text(
+                                "No USB ADB phone detected yet. Plug in a data cable and turn on USB debugging on the target phone.",
+                                fontSize = 12.sp,
+                                color = Palette.TextMuted,
+                                lineHeight = 17.sp
+                            )
+                        } else {
+                            s.usbDeviceNames.forEach { name ->
+                                MonoWell(name)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinePillButton(
+                                text = "Refresh USB",
+                                onClick = { tap(); vm.refreshUsbDevices() },
+                                enabled = !s.busy,
+                                modifier = Modifier.weight(1f)
+                            )
+                            PrimaryPillButton(
+                                text = "Connect USB",
+                                onClick = { tap(); vm.connectUsb() },
+                                enabled = !s.busy,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1401,6 +1453,7 @@ private fun ConnectScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
             }
         }
 
+        if (s.mode != ConnectionMode.USB_OTG) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinePillButton(
@@ -1552,6 +1605,7 @@ private fun ConnectScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                     )
                 }
             }
+        }
         }
     }
 }
@@ -1987,6 +2041,219 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
 }
 
 @Composable
+private fun ApplySortingStage(s: UiState) {
+    val trashCount = s.logs.count { it.success && it.action == DebloatAction.UNINSTALL }
+    val lockedCount = s.logs.count { it.success && it.action != DebloatAction.UNINSTALL }
+
+    // Parse active app name & action from status string like "[1/53] App Market (uninstall)"
+    val statusRegex = remember { Regex("""\[\d+/\d+]\s*(.+?)\s*\(([^)]+)\)""") }
+    val match = remember(s.status) { statusRegex.find(s.status) }
+    val activeName = match?.groupValues?.getOrNull(1)?.trim()
+        ?: s.logs.firstOrNull()?.displayName
+        ?: "Ready"
+    val activeActionRaw = match?.groupValues?.getOrNull(2)?.lowercase()
+        ?: s.logs.firstOrNull()?.action?.label
+        ?: ""
+    val isUninstall = activeActionRaw.contains("uninstall") || activeActionRaw.isBlank()
+    val animKey = "${s.progressCurrent}-$activeName-$isUninstall"
+
+    val progress = remember { Animatable(0f) }
+    val ease = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+
+    LaunchedEffect(animKey, s.busy) {
+        if (s.busy && s.progressTotal > 0) {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 850, easing = ease)
+            )
+        } else {
+            progress.snapTo(0f)
+        }
+    }
+
+    val p = progress.value
+    val targetColor = if (isUninstall) Palette.Danger else Palette.Warn
+    val targetBg = if (isUninstall) Palette.DangerBg else Palette.WarnBg
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Palette.Surface,
+        border = BorderStroke(1.dp, Palette.HairlineStrong),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Animated drop zone showing active app icon + name moving into its sorted chamber
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(148.dp)
+                    .background(Palette.Well, RoundedCornerShape(14.dp))
+                    .border(1.dp, Palette.Hairline, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                if (s.busy) {
+                    val shiftX = (if (isUninstall) -72f else 72f) * p
+                    val shiftY = 58f * p
+                    val tileScale = 1f - (0.38f * p)
+                    val tileAlpha = if (p < 0.78f) 1f else ((1f - p) / 0.22f).coerceIn(0f, 1f)
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .graphicsLayer {
+                                translationX = shiftX * density
+                                translationY = shiftY * density
+                                scaleX = tileScale
+                                scaleY = tileScale
+                                alpha = tileAlpha
+                            }
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .background(targetBg, RoundedCornerShape(14.dp))
+                                .border(1.dp, targetColor.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                        ) {
+                            Icon(
+                                imageVector = if (isUninstall) Icons.Rounded.DeleteOutline else Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = targetColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Text(
+                            text = activeName,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Palette.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = Palette.Good,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = "All selected apps sorted",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Palette.TextPrimary
+                        )
+                    }
+                }
+
+                // Bottom destination status hint
+                Text(
+                    text = if (s.busy) {
+                        if (isUninstall) "Sending to dustbin" else "Locking in chamber"
+                    } else {
+                        "$trashCount removed · $lockedCount locked"
+                    },
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (s.busy) targetColor else Palette.TextMuted,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+
+            // Sorted Chambers row: Trash (dustbin) vs Locked
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (s.busy && isUninstall) Palette.DangerBg else Palette.Well,
+                    border = BorderStroke(
+                        1.dp,
+                        if (s.busy && isUninstall) Palette.Danger.copy(alpha = 0.55f) else Palette.Hairline
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = Palette.Danger,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Trash",
+                            fontSize = 12.sp,
+                            color = Palette.TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "$trashCount",
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
+                            color = Palette.TextPrimary
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (s.busy && !isUninstall) Palette.WarnBg else Palette.Well,
+                    border = BorderStroke(
+                        1.dp,
+                        if (s.busy && !isUninstall) Palette.Warn.copy(alpha = 0.55f) else Palette.Hairline
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = Palette.Warn,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Locked",
+                            fontSize = 12.sp,
+                            color = Palette.TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "$lockedCount",
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
+                            color = Palette.TextPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ApplyScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     val failedWithFallback = s.logs.count { !it.success && it.fallbackAction != null }
 
@@ -2011,6 +2278,10 @@ private fun ApplyScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                     color = Palette.TextSecondary
                 )
             }
+        }
+
+        if (s.progressTotal > 0 || s.logs.isNotEmpty()) {
+            ApplySortingStage(s)
         }
 
         if (s.dependencyKept.isNotEmpty()) {

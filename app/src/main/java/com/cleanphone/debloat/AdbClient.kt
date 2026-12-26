@@ -117,18 +117,40 @@ class AdbDisconnectedException(message: String, cause: Throwable? = null) : Exce
 
 class AdbClient(private val context: Context) {
     val manager: CleanPhoneAdbManager get() = CleanPhoneAdbManager.getInstance(context)
+    private val usb = UsbAdbTransport(context)
     private var nsdManager: NsdManager? = null
     private val listeners = mutableListOf<NsdManager.DiscoveryListener>()
     private val connectMutex = Mutex()
     val discovered = CopyOnWriteArrayList<DiscoveredEndpoint>()
 
+    @Volatile private var useUsb: Boolean = false
     @Volatile private var lastHost: String? = null
     @Volatile private var lastPort: Int? = null
     @Volatile private var lastWasLocalAuto: Boolean = false
     @Volatile var onConnectionChanged: ((Boolean) -> Unit)? = null
 
     val isConnected: Boolean
-        get() = try { manager.isConnected } catch (_: Exception) { false }
+        get() = if (useUsb) usb.isConnected else try { manager.isConnected } catch (_: Exception) { false }
+
+    fun findUsbDevices() = usb.findAdbDevices()
+
+    suspend fun connectUsb(): Result<String> = withContext(Dispatchers.IO) {
+        connectMutex.withLock {
+            try { manager.disconnect() } catch (_: Exception) {}
+            val res = usb.connect()
+            res.onSuccess {
+                useUsb = true
+                lastHost = "usb"
+                lastPort = null
+                lastWasLocalAuto = false
+                notifyConnected(true)
+            }.onFailure {
+                useUsb = false
+                notifyConnected(false)
+            }
+            res
+        }
+    }
 
     fun getCertFingerprint(): String {
         return try {
@@ -143,18 +165,21 @@ class AdbClient(private val context: Context) {
 
     suspend fun resetKey(): String = withContext(Dispatchers.IO) {
         clearEndpoint()
+        usb.disconnect()
         CleanPhoneAdbManager.resetInstance(context)
         notifyConnected(false)
         getCertFingerprint()
     }
 
     fun clearEndpoint() {
+        useUsb = false
         lastHost = null
         lastPort = null
         lastWasLocalAuto = false
     }
 
     fun rememberEndpoint(host: String, port: Int, isLocalAuto: Boolean = false) {
+        useUsb = false
         lastHost = host.trim()
         lastPort = port
         lastWasLocalAuto = isLocalAuto
@@ -265,6 +290,11 @@ class AdbClient(private val context: Context) {
     /** Reconnects automatically if the socket dropped while app was in background. */
     suspend fun ensureConnected(forceReconnect: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         if (!forceReconnect && isConnected) return@withContext true
+        if (useUsb) {
+            val ok = connectUsb().isSuccess && usb.isConnected
+            notifyConnected(ok)
+            return@withContext ok
+        }
         val h = lastHost
         val p = lastPort
         val res = when {
@@ -279,11 +309,27 @@ class AdbClient(private val context: Context) {
 
     suspend fun disconnect() = withContext(Dispatchers.IO) {
         try { manager.disconnect() } catch (_: Exception) {}
+        usb.disconnect()
+        useUsb = false
         notifyConnected(false)
     }
 
     suspend fun shell(command: String, timeoutMs: Long = 12_000L, allowReconnect: Boolean = true): String =
         withContext(Dispatchers.IO) {
+            if (useUsb) {
+                if (!usb.isConnected) {
+                    if (!allowReconnect || !connectUsb().isSuccess) {
+                        notifyConnected(false)
+                        throw AdbDisconnectedException("USB ADB disconnected. Reconnect the cable.")
+                    }
+                }
+                return@withContext try {
+                    usb.shell(command, timeoutMs)
+                } catch (t: Throwable) {
+                    if (isConnectionLostError(t)) notifyConnected(false)
+                    throw t
+                }
+            }
             if (!isConnected) {
                 if (!allowReconnect || !ensureConnected(forceReconnect = true)) {
                     notifyConnected(false)
@@ -344,6 +390,11 @@ class AdbClient(private val context: Context) {
     }
 
     suspend fun reboot(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (useUsb) {
+            val res = usb.reboot()
+            notifyConnected(false)
+            return@withContext res
+        }
         runCatching {
             if (!isConnected && !ensureConnected(forceReconnect = true)) {
                 throw AdbDisconnectedException("ADB disconnected. Connect first to reboot.")

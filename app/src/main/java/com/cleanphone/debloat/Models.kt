@@ -2,7 +2,8 @@ package com.cleanphone.debloat
 
 enum class ConnectionMode {
     THIS_PHONE,
-    ANOTHER_PHONE
+    ANOTHER_PHONE,
+    USB_OTG
 }
 
 enum class WizardStep {
