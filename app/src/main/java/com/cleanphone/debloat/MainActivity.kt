@@ -759,7 +759,11 @@ private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                             )
                         }
                         Spacer(Modifier.width(12.dp))
-                        SubtleBadge(if (s.isConnected) "Active" else "Saved")
+                        SubtleBadge(
+                            text = if (s.isConnected) "Active" else "Saved",
+                            fg = if (s.isConnected) Palette.Good else Palette.TextSecondary,
+                            bg = if (s.isConnected) Palette.GoodBg else Palette.SurfaceRaised
+                        )
                     }
                 }
             }
