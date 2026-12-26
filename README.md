@@ -39,10 +39,11 @@ Uses the bundled UAD-ng JSON list plus built-in prompt rules:
   - **Group C (opt-in)**: Background restrict (`RUN_ANY_IN_BACKGROUND`, `RUN_IN_BACKGROUND`, standby bucket `restricted`).
 - **Dependency check**: Re-checks `neededBy` and reverse `dependencies` against staying packages before execution.
 
-### 4. Execution, Fallbacks & Exports (`MainViewModel.kt`, `MainActivity.kt`)
-- 5-step Compose wizard: **Connect → Scan → Review → Apply → Report**.
+### 4. Execution, Fallbacks, Revert & Exports (`MainViewModel.kt`, `MainActivity.kt`)
+- 6-tab Compose wizard: **Connect → Scan → Review → Apply → Report → Revert**.
 - One command per package with refusal handling: ColorOS `MANAGE_APP_OPS_MODES`, HyperOS `Failure [-1000]`, `DELETE_FAILED_*`, Android 17+ `only root can delete system app`, auto-mute fallback for refused A4 stores.
 - Configurable refusal policy (`Ask at end`, `Disable`, `Restrict bg`, `Leave`).
+- **In-app Revert tab**: saves successful rollback commands to `filesDir/rollback_history.json` (newest-first, persists across restarts) so you can **Revert** single apps or **Revert All** directly over ADB without a PC, plus immediately writes `rollback.sh`/`rollback.bat`.
 - One-tap **Reboot Phone** + re-enabled-after-boot check.
 - Before / After / Change table (`apps`, `system`, `downloaded`, `disabled`, `/data` used/free, removed PSS RAM, whole-phone RAM).
 - Share-sheet export via `FileProvider`:

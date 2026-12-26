@@ -51,7 +51,9 @@ data class UiState(
     val progressCurrent: Int = 0,
     val progressTotal: Int = 0,
     val logs: List<ExecutionEntry> = emptyList(),
-    val report: ReportData? = null
+    val report: ReportData? = null,
+    val revertHistory: List<RevertRecord> = emptyList(),
+    val revertLogs: List<String> = emptyList()
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -72,12 +74,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val modeName = prefs.getString("last_mode", ConnectionMode.THIS_PHONE.name)
         val mode = runCatching { ConnectionMode.valueOf(modeName ?: "") }.getOrDefault(ConnectionMode.THIS_PHONE)
         val alreadyPaired = paired.contains(lastHost)
+        val history = engine.loadRevertHistory()
         return UiState(
             mode = mode,
             host = lastHost,
             connectPort = lastPort,
             pairedHosts = paired,
-            showPairing = !alreadyPaired
+            showPairing = !alreadyPaired,
+            revertHistory = history
         )
     }
 
@@ -345,10 +349,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             ) { cur, tot, msg ->
                 _ui.update { it.copy(progressCurrent = cur, progressTotal = tot, status = "[$cur/$tot] $msg") }
             }
+            val updatedHistory = engine.recordSuccessfulChanges(scan.device, res)
             _ui.update {
                 it.copy(
                     busy = false,
                     logs = res,
+                    revertHistory = updatedHistory,
                     status = "Done: ${res.count { e -> e.success }} succeeded, ${res.count { e -> !e.success }} failed."
                 )
             }
@@ -370,7 +376,71 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val fbRes = engine.executeOne(scan.device, c.copy(action = entry.fallbackAction!!), scan.before.rawDisabled, false)
                 extra.add(fbRes.copy(fallbackApplied = true))
             }
-            _ui.update { it.copy(busy = false, logs = it.logs + extra, status = "Fallback pass finished.") }
+            val updatedHistory = engine.recordSuccessfulChanges(scan.device, extra)
+            _ui.update {
+                it.copy(
+                    busy = false,
+                    logs = it.logs + extra,
+                    revertHistory = updatedHistory,
+                    status = "Fallback pass finished."
+                )
+            }
+        }
+    }
+
+    fun revertOne(record: RevertRecord) {
+        if (!_ui.value.isConnected) {
+            _ui.update { it.copy(error = "Connect to the phone over ADB first to revert changes.") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, status = "Reverting ${record.displayName}...") }
+            val (ok, msg) = engine.revertRecord(record)
+            val updated = if (ok) engine.removeRevertRecord(record.id) else _ui.value.revertHistory
+            val line = "${if (ok) "✓" else "✕"} ${record.displayName} (${record.actionLabel}): $msg"
+            _ui.update {
+                it.copy(
+                    busy = false,
+                    revertHistory = updated,
+                    revertLogs = (listOf(line) + it.revertLogs).take(50),
+                    status = if (ok) "Reverted ${record.displayName}." else "Revert failed: $msg",
+                    error = if (ok) null else "Could not revert ${record.displayName}: $msg"
+                )
+            }
+        }
+    }
+
+    fun revertAll() {
+        val list = _ui.value.revertHistory.toList()
+        if (list.isEmpty()) return
+        if (!_ui.value.isConnected) {
+            _ui.update { it.copy(error = "Connect to the phone over ADB first to revert changes.") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, status = "Reverting ${list.size} change(s)...") }
+            var okCount = 0
+            var failCount = 0
+            val newLogs = mutableListOf<String>()
+            list.forEachIndexed { idx, rec ->
+                _ui.update { it.copy(status = "[${idx + 1}/${list.size}] Reverting ${rec.displayName}...") }
+                val (ok, msg) = engine.revertRecord(rec)
+                if (ok) {
+                    okCount++
+                    val updated = engine.removeRevertRecord(rec.id)
+                    _ui.update { it.copy(revertHistory = updated) }
+                } else {
+                    failCount++
+                }
+                newLogs.add("${if (ok) "✓" else "✕"} ${rec.displayName}: $msg")
+            }
+            _ui.update {
+                it.copy(
+                    busy = false,
+                    revertLogs = (newLogs.asReversed() + it.revertLogs).take(50),
+                    status = "Revert complete: $okCount restored, $failCount failed. Reboot recommended if system apps were restored."
+                )
+            }
         }
     }
 

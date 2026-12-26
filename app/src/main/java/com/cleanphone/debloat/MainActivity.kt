@@ -75,7 +75,7 @@ private fun CleanPhoneApp(vm: MainViewModel) {
             }
             Spacer(Modifier.height(8.dp))
             StepTabs(s.step) { target ->
-                if (target == WizardStep.CONNECT || s.isConnected || s.scan != null || s.report != null) {
+                if (target == WizardStep.CONNECT || target == WizardStep.REVERT || s.isConnected || s.scan != null || s.report != null) {
                     vm.goToStep(target)
                 }
             }
@@ -111,6 +111,7 @@ private fun CleanPhoneApp(vm: MainViewModel) {
                 WizardStep.REVIEW -> ReviewScreen(s, vm)
                 WizardStep.APPLY -> ApplyScreen(s, vm)
                 WizardStep.REPORT -> ReportScreen(s, vm)
+                WizardStep.REVERT -> RevertScreen(s, vm)
             }
         }
     }
@@ -641,6 +642,111 @@ private fun ReportScreen(s: UiState, vm: MainViewModel) {
                         "Last step: turn off Wireless debugging, USB debugging, and Developer options when done.",
                         fontSize = 12.sp, color = Accent
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RevertScreen(s: UiState, vm: MainViewModel) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = CardDark), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Revert Changes", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(
+                            if (s.isConnected) "Undo saved actions right over ADB (newest first)."
+                            else "Connect to the phone on the Connect tab first to run revert commands.",
+                            fontSize = 12.sp,
+                            color = if (s.isConnected) Muted else Warn
+                        )
+                        Text(
+                            "Note: downloaded-type (†) apps cannot be restored by ADB — reinstall them from Google Play.",
+                            fontSize = 11.sp,
+                            color = Muted
+                        )
+                        if (s.revertHistory.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(onClick = { vm.shareExport("rollback.sh") }, modifier = Modifier.weight(1f)) {
+                                    Text("rollback.sh")
+                                }
+                                OutlinedButton(onClick = { vm.shareExport("rollback.bat") }, modifier = Modifier.weight(1f)) {
+                                    Text("rollback.bat")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (s.revertLogs.isNotEmpty()) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0D1424)), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Recent revert results", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Muted)
+                            s.revertLogs.take(6).forEach { line ->
+                                Text(
+                                    line,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (line.startsWith("✓")) Accent else Color(0xFFFCA5A5)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (s.revertHistory.isEmpty()) {
+                item {
+                    Text(
+                        "No saved reversible changes yet. Changes applied in this version are automatically saved here.",
+                        fontSize = 13.sp,
+                        color = Muted
+                    )
+                }
+            } else {
+                items(s.revertHistory, key = { it.id }) { rec ->
+                    Card(colors = CardDefaults.cardColors(containerColor = CardDark), modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${rec.displayName} [${rec.actionLabel}]", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(rec.packageName, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Muted)
+                                Text(
+                                    "${rec.timestamp}${if (rec.deviceLabel.isNotBlank()) " • ${rec.deviceLabel}" else ""}",
+                                    fontSize = 11.sp,
+                                    color = Muted
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = { vm.revertOne(rec) },
+                                enabled = !s.busy && s.isConnected
+                            ) {
+                                Text("Revert", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (s.revertHistory.isNotEmpty()) {
+            Surface(color = CardDark, modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${s.revertHistory.size} saved", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Button(
+                        onClick = vm::revertAll,
+                        enabled = !s.busy && s.isConnected
+                    ) {
+                        Text("Revert All")
+                    }
                 }
             }
         }

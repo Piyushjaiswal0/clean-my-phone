@@ -10,7 +10,8 @@ enum class WizardStep {
     SCAN,
     REVIEW,
     APPLY,
-    REPORT
+    REPORT,
+    REVERT
 }
 
 enum class ScanStepState {
@@ -168,6 +169,16 @@ data class ExecutionEntry(
     val rollbackCommands: List<String> = emptyList(),
     val fallbackAction: DebloatAction? = null,
     val fallbackApplied: Boolean = false
+)
+
+data class RevertRecord(
+    val id: String,
+    val timestamp: String,
+    val deviceLabel: String,
+    val packageName: String,
+    val displayName: String,
+    val actionLabel: String,
+    val rollbackCommands: List<String>
 )
 
 data class ReportData(
