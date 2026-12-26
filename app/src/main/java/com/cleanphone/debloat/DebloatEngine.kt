@@ -1,10 +1,13 @@
 package com.cleanphone.debloat
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 class DebloatEngine(
     private val context: Context,
