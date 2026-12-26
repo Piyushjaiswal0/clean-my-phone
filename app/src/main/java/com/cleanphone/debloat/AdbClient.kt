@@ -6,6 +6,8 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
@@ -99,14 +101,50 @@ class CleanPhoneAdbManager private constructor(
     }
 }
 
+class AdbDisconnectedException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
 class AdbClient(private val context: Context) {
     val manager: CleanPhoneAdbManager get() = CleanPhoneAdbManager.getInstance(context)
     private var nsdManager: NsdManager? = null
     private val listeners = mutableListOf<NsdManager.DiscoveryListener>()
+    private val connectMutex = Mutex()
     val discovered = CopyOnWriteArrayList<DiscoveredEndpoint>()
+
+    @Volatile private var lastHost: String? = null
+    @Volatile private var lastPort: Int? = null
+    @Volatile private var lastWasLocalAuto: Boolean = false
+    @Volatile var onConnectionChanged: ((Boolean) -> Unit)? = null
 
     val isConnected: Boolean
         get() = try { manager.isConnected } catch (_: Exception) { false }
+
+    fun rememberEndpoint(host: String, port: Int, isLocalAuto: Boolean = false) {
+        lastHost = host.trim()
+        lastPort = port
+        lastWasLocalAuto = isLocalAuto
+    }
+
+    fun isConnectionLostError(t: Throwable): Boolean {
+        var cur: Throwable? = t
+        while (cur != null) {
+            val msg = cur.message?.lowercase() ?: ""
+            if (cur is AdbDisconnectedException ||
+                msg.contains("connect() must be called first") ||
+                msg.contains("broken pipe") ||
+                msg.contains("socket closed") ||
+                msg.contains("connection reset") ||
+                msg.contains("connection refused") ||
+                msg.contains("not connected") ||
+                msg.contains("stream closed")
+            ) return true
+            cur = cur.cause
+        }
+        return false
+    }
+
+    private fun notifyConnected(connected: Boolean) {
+        onConnectionChanged?.invoke(connected)
+    }
 
     private fun formatError(t: Throwable): String {
         val base = "${t.javaClass.simpleName}: ${t.message ?: "unknown error"}"
@@ -127,50 +165,110 @@ class AdbClient(private val context: Context) {
 
     suspend fun connect(host: String, port: Int): Result<Boolean> =
         withContext(Dispatchers.IO) {
-            val h = host.trim()
-            try { manager.disconnect() } catch (_: Exception) {}
-            try {
-                manager.setApi(Build.VERSION.SDK_INT)
-                val ok = manager.connect(h, port)
-                if (ok) return@withContext Result.success(true)
-            } catch (firstErr: Throwable) {
-                // Retry once with Android 11 (API 30) baseline for older target phones
+            connectMutex.withLock {
+                val h = host.trim()
                 try { manager.disconnect() } catch (_: Exception) {}
                 try {
-                    manager.setApi(30)
-                    val ok2 = manager.connect(h, port)
-                    if (ok2) return@withContext Result.success(true)
-                } catch (_: Throwable) {
-                    // fall through to report original error clearly
-                } finally {
                     manager.setApi(Build.VERSION.SDK_INT)
+                    val ok = manager.connect(h, port)
+                    if (ok) {
+                        rememberEndpoint(h, port, isLocalAuto = false)
+                        notifyConnected(true)
+                        return@withLock Result.success(true)
+                    }
+                } catch (firstErr: Throwable) {
+                    // Retry once with Android 11 (API 30) baseline for older target phones
+                    try { manager.disconnect() } catch (_: Exception) {}
+                    try {
+                        manager.setApi(30)
+                        val ok2 = manager.connect(h, port)
+                        if (ok2) {
+                            rememberEndpoint(h, port, isLocalAuto = false)
+                            notifyConnected(true)
+                            return@withLock Result.success(true)
+                        }
+                    } catch (_: Throwable) {
+                        // fall through to report original error clearly
+                    } finally {
+                        manager.setApi(Build.VERSION.SDK_INT)
+                    }
+                    notifyConnected(false)
+                    return@withLock Result.failure(
+                        Exception("${formatError(firstErr)} — check that Wireless debugging is ON and Connect Port matches the main screen (not the pairing popup).", firstErr)
+                    )
                 }
-                return@withContext Result.failure(
-                    Exception("${formatError(firstErr)} — check that Wireless debugging is ON and Connect Port matches the main screen (not the pairing popup).", firstErr)
+                notifyConnected(false)
+                Result.failure(
+                    Exception("Connection returned false for $h:$port. Confirm pairing succeeded and Connect Port matches the main Wireless debugging screen.")
                 )
             }
-            Result.failure(
-                Exception("Connection returned false for $h:$port. Confirm pairing succeeded and Connect Port matches the main Wireless debugging screen.")
-            )
         }
 
     suspend fun autoConnectLocal(timeoutMs: Long = 6000): Result<Boolean> =
         withContext(Dispatchers.IO) {
-            try {
-                try { manager.disconnect() } catch (_: Exception) {}
-                val ok = manager.autoConnect(context, timeoutMs)
-                if (!ok) Result.failure(IllegalStateException("No paired Wireless Debugging service found. Enable Wireless Debugging and pair first."))
-                else Result.success(true)
-            } catch (t: Throwable) {
-                Result.failure(Exception(formatError(t), t))
+            connectMutex.withLock {
+                try {
+                    try { manager.disconnect() } catch (_: Exception) {}
+                    val ok = manager.autoConnect(context, timeoutMs)
+                    if (!ok) {
+                        notifyConnected(false)
+                        Result.failure(IllegalStateException("No paired Wireless Debugging service found. Enable Wireless Debugging and pair first."))
+                    } else {
+                        lastWasLocalAuto = true
+                        lastHost = "127.0.0.1"
+                        notifyConnected(true)
+                        Result.success(true)
+                    }
+                } catch (t: Throwable) {
+                    notifyConnected(false)
+                    Result.failure(Exception(formatError(t), t))
+                }
             }
         }
 
-    suspend fun disconnect() = withContext(Dispatchers.IO) {
-        try { manager.disconnect() } catch (_: Exception) {}
+    /** Reconnects automatically if the socket dropped while app was in background. */
+    suspend fun ensureConnected(forceReconnect: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        if (!forceReconnect && isConnected) return@withContext true
+        val h = lastHost
+        val p = lastPort
+        val res = when {
+            lastWasLocalAuto -> autoConnectLocal(5000)
+            !h.isNullOrBlank() && p != null -> connect(h, p)
+            else -> Result.failure(IllegalStateException("No saved endpoint"))
+        }
+        val ok = res.isSuccess && isConnected
+        notifyConnected(ok)
+        ok
     }
 
-    suspend fun shell(command: String, timeoutMs: Long = 12_000L): String = withContext(Dispatchers.IO) {
+    suspend fun disconnect() = withContext(Dispatchers.IO) {
+        try { manager.disconnect() } catch (_: Exception) {}
+        notifyConnected(false)
+    }
+
+    suspend fun shell(command: String, timeoutMs: Long = 12_000L, allowReconnect: Boolean = true): String =
+        withContext(Dispatchers.IO) {
+            if (!isConnected) {
+                if (!allowReconnect || !ensureConnected(forceReconnect = true)) {
+                    notifyConnected(false)
+                    throw AdbDisconnectedException("ADB disconnected. Tap Reconnect or go to Connect tab.")
+                }
+            }
+            try {
+                runShellOnce(command, timeoutMs)
+            } catch (t: Throwable) {
+                if (allowReconnect && isConnectionLostError(t) && ensureConnected(forceReconnect = true)) {
+                    return@withContext runShellOnce(command, timeoutMs)
+                }
+                if (isConnectionLostError(t)) {
+                    notifyConnected(false)
+                    throw AdbDisconnectedException("ADB connection lost while running command. Tap Reconnect and retry.", t)
+                }
+                throw t
+            }
+        }
+
+    private fun runShellOnce(command: String, timeoutMs: Long): String {
         val stream = manager.openStream("shell:$command")
         val done = java.util.concurrent.atomic.AtomicBoolean(false)
         val watchdog = Thread {
@@ -194,7 +292,7 @@ class AdbClient(private val context: Context) {
                 if (read <= 0) break
                 out.write(buf, 0, read)
             }
-            out.toString(StandardCharsets.UTF_8.name())
+            return out.toString(StandardCharsets.UTF_8.name())
                 .replace("\r\n", "\n")
                 .lines()
                 .filterNot {
@@ -211,11 +309,15 @@ class AdbClient(private val context: Context) {
 
     suspend fun reboot(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            if (!isConnected && !ensureConnected(forceReconnect = true)) {
+                throw AdbDisconnectedException("ADB disconnected. Connect first to reboot.")
+            }
             try {
                 manager.openStream("reboot:").use { /* send reboot command */ }
             } catch (_: Exception) {
-                // fallback
-                shell("reboot")
+                shell("reboot", allowReconnect = false)
+            } finally {
+                notifyConnected(false)
             }
             Unit
         }
@@ -241,22 +343,24 @@ class AdbClient(private val context: Context) {
 
                 override fun onServiceFound(info: NsdServiceInfo?) {
                     if (info == null) return
-                    @Suppress("DEPRECATION")
-                    nsd.resolveService(info, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(si: NsdServiceInfo?, err: Int) {}
-                        override fun onServiceResolved(si: NsdServiceInfo?) {
-                            val h = si?.host?.hostAddress ?: return
-                            val ep = DiscoveredEndpoint(
-                                name = si.serviceName ?: h,
-                                host = h,
-                                port = si.port,
-                                serviceType = serviceType
-                            )
-                            discovered.removeAll { it.host == ep.host && it.port == ep.port }
-                            discovered.add(ep)
-                            onUpdate(discovered.toList())
-                        }
-                    })
+                    try {
+                        @Suppress("DEPRECATION")
+                        nsd.resolveService(info, object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(si: NsdServiceInfo?, err: Int) {}
+                            override fun onServiceResolved(si: NsdServiceInfo?) {
+                                val h = si?.host?.hostAddress ?: return
+                                val ep = DiscoveredEndpoint(
+                                    name = si.serviceName ?: h,
+                                    host = h,
+                                    port = si.port,
+                                    serviceType = serviceType
+                                )
+                                discovered.removeAll { it.host == ep.host && it.port == ep.port }
+                                discovered.add(ep)
+                                onUpdate(discovered.toList())
+                            }
+                        })
+                    } catch (_: Exception) {}
                 }
             }
             listeners.add(listener)

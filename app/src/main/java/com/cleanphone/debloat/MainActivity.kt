@@ -54,6 +54,15 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onResume() {
+        super.onResume()
+        vm.onAppResume()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        vm.onAppBackground()
+    }
 }
 
 @Composable
@@ -77,6 +86,28 @@ private fun CleanPhoneApp(vm: MainViewModel) {
             StepTabs(s.step) { target ->
                 if (target == WizardStep.CONNECT || target == WizardStep.REVERT || s.isConnected || s.scan != null || s.report != null) {
                     vm.goToStep(target)
+                }
+            }
+        }
+
+        if (!s.isConnected && s.step != WizardStep.CONNECT) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF3B2F0B)),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "ADB disconnected in background",
+                        color = Warn,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = vm::reconnect, enabled = !s.busy) {
+                        Text("Reconnect", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

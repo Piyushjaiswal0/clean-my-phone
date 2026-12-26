@@ -296,7 +296,17 @@ class DebloatEngine(
 
         ordered.forEachIndexed { idx, c ->
             onProgress(idx + 1, ordered.size, "${c.displayName} (${c.action.label})")
-            val entry = executeOne(device, c, alreadyDisabled, colorOsAppOpsBlocked)
+            val entry = try {
+                executeOne(device, c, alreadyDisabled, colorOsAppOpsBlocked)
+            } catch (e: AdbDisconnectedException) {
+                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                results.add(ExecutionEntry(ts, c.packageName, c.displayName, c.group, c.action, false, e.message ?: "ADB disconnected"))
+                return results
+            } catch (e: Throwable) {
+                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                results.add(ExecutionEntry(ts, c.packageName, c.displayName, c.group, c.action, false, "${e.javaClass.simpleName}: ${e.message}"))
+                return@forEachIndexed
+            }
             if (entry.message.contains("MANAGE_APP_OPS_MODES")) colorOsAppOpsBlocked = true
 
             if (!entry.success && policy != RefusalPolicy.ASK && policy != RefusalPolicy.LEAVE) {
@@ -306,7 +316,15 @@ class DebloatEngine(
                     else -> entry.fallbackAction
                 }
                 if (fb != null && !c.isAlreadyOff) {
-                    val fbEntry = executeOne(device, c.copy(action = fb), alreadyDisabled, colorOsAppOpsBlocked)
+                    val fbEntry = try {
+                        executeOne(device, c.copy(action = fb), alreadyDisabled, colorOsAppOpsBlocked)
+                    } catch (e: AdbDisconnectedException) {
+                        results.add(entry)
+                        return results
+                    } catch (e: Throwable) {
+                        results.add(entry)
+                        return@forEachIndexed
+                    }
                     results.add(entry)
                     results.add(fbEntry.copy(fallbackApplied = true))
                     return@forEachIndexed

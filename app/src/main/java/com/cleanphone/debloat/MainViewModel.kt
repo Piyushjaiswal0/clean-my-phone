@@ -67,6 +67,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(loadInitialState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
+    init {
+        adb.onConnectionChanged = { connected ->
+            _ui.update { it.copy(isConnected = connected) }
+        }
+    }
+
+    fun syncConnectionState() {
+        val real = adb.isConnected
+        if (_ui.value.isConnected != real) {
+            _ui.update {
+                it.copy(
+                    isConnected = real,
+                    status = if (!real && it.step != WizardStep.CONNECT) "ADB disconnected. Tap Reconnect or open Connect tab." else it.status
+                )
+            }
+        }
+    }
+
+    fun onAppResume() {
+        syncConnectionState()
+    }
+
+    fun onAppBackground() {
+        adb.stopDiscovery()
+    }
+
+    fun reconnect() {
+        if (_ui.value.busy) return
+        val s = _ui.value
+        val port = s.connectPort.toIntOrNull()
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, status = "Reconnecting over ADB...") }
+            val res = when {
+                s.mode == ConnectionMode.THIS_PHONE && port == null -> adb.autoConnectLocal(6000)
+                s.host.isNotBlank() && port != null -> adb.connect(s.host, port)
+                s.host.isNotBlank() && s.mode == ConnectionMode.ANOTHER_PHONE -> adb.connect(s.host, 5555)
+                else -> Result.failure(IllegalStateException("Open Connect tab to enter IP and port."))
+            }
+            res.onSuccess {
+                _ui.update { it.copy(busy = false, isConnected = true, error = null, status = "Reconnected to ADB!") }
+            }.onFailure { err ->
+                _ui.update { it.copy(busy = false, isConnected = false, error = err.message ?: "Reconnect failed") }
+            }
+        }
+    }
+
     private fun loadInitialState(): UiState {
         val paired = prefs.getStringSet("paired_hosts", emptySet())?.toSet() ?: emptySet()
         val lastHost = prefs.getString("last_host", "127.0.0.1") ?: "127.0.0.1"
@@ -124,7 +170,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setActiveGroup(g: CandidateGroup) = _ui.update { it.copy(activeGroup = g) }
     fun setRefusalPolicy(p: RefusalPolicy) = _ui.update { it.copy(refusalPolicy = p) }
     fun clearError() = _ui.update { it.copy(error = null) }
-    fun goToStep(step: WizardStep) = _ui.update { it.copy(step = step, error = null) }
+    fun goToStep(step: WizardStep) {
+        syncConnectionState()
+        _ui.update { it.copy(step = step, error = null) }
+    }
 
     fun startDiscovery() {
         _ui.update { it.copy(status = "Scanning Wi-Fi for Wireless Debugging...") }
@@ -148,6 +197,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun pairAndOptionallyConnect() {
+        if (_ui.value.busy) return
         val s = _ui.value
         val port = s.pairPort.toIntOrNull()
         if (s.host.isBlank() || port == null || s.pairCode.length != 6) {
@@ -159,13 +209,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val res = adb.pair(s.host, port, s.pairCode)
             res.onSuccess {
                 savePaired(s.host)
-                _ui.update { it.copy(status = "Paired! Now connect (or tap Auto-Connect for this phone).") }
-                if (s.connectPort.toIntOrNull() != null) {
-                    connectDirect()
+                _ui.update { it.copy(status = "Paired! Connecting...") }
+                val cPort = s.connectPort.toIntOrNull()
+                if (cPort != null) {
+                    doConnectDirect(s.host, cPort)
                 } else if (s.mode == ConnectionMode.THIS_PHONE) {
-                    autoConnectLocal()
+                    doAutoConnectLocal()
                 } else {
-                    _ui.update { it.copy(busy = false) }
+                    _ui.update { it.copy(busy = false, status = "Paired! Enter Connect Port from the main Wireless debugging screen and tap Connect & Scan.") }
                 }
             }.onFailure { err ->
                 _ui.update { it.copy(busy = false, error = err.message ?: "Pairing failed") }
@@ -174,6 +225,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun connectDirect() {
+        if (_ui.value.busy) return
         val s = _ui.value
         val port = s.connectPort.toIntOrNull() ?: if (s.mode == ConnectionMode.ANOTHER_PHONE) 5555 else null
         if (s.host.isBlank() || port == null) {
@@ -181,31 +233,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            _ui.update { it.copy(busy = true, error = null, status = "Connecting to ${s.host}:$port...") }
-            val res = adb.connect(s.host, port)
-            res.onSuccess {
-                savePaired(s.host, port.toString())
-                adb.stopDiscovery()
-                _ui.update { it.copy(busy = false, isConnected = true, status = "Connected to ${s.host}:$port", step = WizardStep.SCAN) }
-                runScan()
-            }.onFailure { err ->
-                _ui.update { it.copy(busy = false, error = err.message ?: "Connection failed") }
-            }
+            _ui.update { it.copy(busy = true, error = null) }
+            doConnectDirect(s.host, port)
+        }
+    }
+
+    private suspend fun doConnectDirect(host: String, port: Int) {
+        _ui.update { it.copy(status = "Connecting to $host:$port...") }
+        val res = adb.connect(host, port)
+        res.onSuccess {
+            savePaired(host, port.toString())
+            adb.stopDiscovery()
+            _ui.update { it.copy(busy = false, isConnected = true, status = "Connected to $host:$port", step = WizardStep.SCAN) }
+            runScan()
+        }.onFailure { err ->
+            _ui.update { it.copy(busy = false, isConnected = false, error = err.message ?: "Connection failed") }
         }
     }
 
     fun autoConnectLocal() {
+        if (_ui.value.busy) return
         viewModelScope.launch {
-            _ui.update { it.copy(busy = true, error = null, status = "Auto-connecting to Wireless Debugging on this phone...") }
-            val res = adb.autoConnectLocal(7000)
-            res.onSuccess {
-                savePaired("127.0.0.1")
-                adb.stopDiscovery()
-                _ui.update { it.copy(busy = false, isConnected = true, status = "Connected to this phone!", step = WizardStep.SCAN) }
-                runScan()
-            }.onFailure { err ->
-                _ui.update { it.copy(busy = false, error = err.message ?: "Auto-connect failed") }
-            }
+            _ui.update { it.copy(busy = true, error = null) }
+            doAutoConnectLocal()
+        }
+    }
+
+    private suspend fun doAutoConnectLocal() {
+        _ui.update { it.copy(status = "Auto-connecting to Wireless Debugging on this phone...") }
+        val res = adb.autoConnectLocal(7000)
+        res.onSuccess {
+            savePaired("127.0.0.1")
+            adb.stopDiscovery()
+            _ui.update { it.copy(busy = false, isConnected = true, status = "Connected to this phone!", step = WizardStep.SCAN) }
+            runScan()
+        }.onFailure { err ->
+            _ui.update { it.copy(busy = false, isConnected = false, error = err.message ?: "Auto-connect failed") }
         }
     }
 
@@ -233,6 +296,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun runScan() {
+        if (_ui.value.busy) return
         scanJob?.cancel()
         timerJob?.cancel()
         _ui.update {
@@ -253,6 +317,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         scanJob = viewModelScope.launch {
             try {
+                if (!adb.isConnected) {
+                    appendScanLog("→ Connection dropped — attempting auto-reconnect…")
+                    val reconnected = adb.ensureConnected(forceReconnect = true)
+                    if (!reconnected) {
+                        throw AdbDisconnectedException("ADB disconnected. Tap Reconnect or open Connect tab.")
+                    }
+                    _ui.update { it.copy(isConnected = true) }
+                    appendScanLog("✓ Reconnected!")
+                }
                 val device = engine.identifyDevice(
                     onLog = ::appendScanLog,
                     onStep = ::updateScanStep
@@ -283,17 +356,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                val disconnected = adb.isConnectionLostError(e)
+                val msg = if (disconnected) {
+                    "ADB connection lost. Tap Reconnect above (or re-open Connect tab)."
+                } else {
+                    "Scan failed: ${e.javaClass.simpleName}: ${e.message}"
+                }
                 _ui.update {
                     it.copy(
                         busy = false,
-                        error = "Scan failed: ${e.javaClass.simpleName}: ${e.message}",
+                        isConnected = if (disconnected) false else it.isConnected,
+                        error = msg,
+                        status = if (disconnected) "Disconnected" else "Scan failed",
                         scanSteps = it.scanSteps.map { st ->
                             if (st.state == ScanStepState.RUNNING) st.copy(state = ScanStepState.FAILED, detail = e.message ?: "failed") else st
                         }
                     )
                 }
-                appendScanLog("✕ Error: ${e.message}")
+                appendScanLog("✕ $msg")
             } finally {
                 timerJob?.cancel()
             }
@@ -317,6 +398,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun applySelected() {
+        if (_ui.value.busy) return
         val s = _ui.value
         val scan = s.scan ?: return
         val chosen = s.candidates.filter { it.selected }
@@ -341,66 +423,110 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     status = "Applying ${allowed.size} change(s)..."
                 )
             }
-            val res = engine.applyCandidates(
-                device = scan.device,
-                selected = allowed,
-                policy = s.refusalPolicy,
-                alreadyDisabled = scan.before.rawDisabled
-            ) { cur, tot, msg ->
-                _ui.update { it.copy(progressCurrent = cur, progressTotal = tot, status = "[$cur/$tot] $msg") }
-            }
-            val updatedHistory = engine.recordSuccessfulChanges(scan.device, res)
-            _ui.update {
-                it.copy(
-                    busy = false,
-                    logs = res,
-                    revertHistory = updatedHistory,
-                    status = "Done: ${res.count { e -> e.success }} succeeded, ${res.count { e -> !e.success }} failed."
-                )
+            var res: List<ExecutionEntry> = emptyList()
+            try {
+                if (!adb.isConnected && !adb.ensureConnected(forceReconnect = true)) {
+                    throw AdbDisconnectedException("ADB disconnected. Tap Reconnect before applying changes.")
+                }
+                res = engine.applyCandidates(
+                    device = scan.device,
+                    selected = allowed,
+                    policy = s.refusalPolicy,
+                    alreadyDisabled = scan.before.rawDisabled
+                ) { cur, tot, msg ->
+                    _ui.update { it.copy(progressCurrent = cur, progressTotal = tot, status = "[$cur/$tot] $msg") }
+                }
+                val updatedHistory = engine.recordSuccessfulChanges(scan.device, res)
+                val disconnectedMidway = res.any { !it.success && it.message.contains("disconnected", true) }
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        isConnected = if (disconnectedMidway) false else adb.isConnected,
+                        logs = res,
+                        revertHistory = updatedHistory,
+                        error = if (disconnectedMidway) "ADB disconnected midway. Completed items were saved to Revert tab." else null,
+                        status = "Done: ${res.count { e -> e.success }} succeeded, ${res.count { e -> !e.success }} failed."
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (res.isNotEmpty()) {
+                    val saved = engine.recordSuccessfulChanges(scan.device, res)
+                    _ui.update { it.copy(revertHistory = saved, logs = res) }
+                }
+                val disconnected = adb.isConnectionLostError(e)
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        isConnected = if (disconnected) false else it.isConnected,
+                        error = if (disconnected) "ADB disconnected. Tap Reconnect and try again." else "Apply failed: ${e.message}"
+                    )
+                }
             }
         }
     }
 
     fun applyFallbacksForFailed() {
+        if (_ui.value.busy) return
         val s = _ui.value
         val scan = s.scan ?: return
         val failed = s.logs.filter { !it.success && it.fallbackAction != null }
         if (failed.isEmpty()) return
         viewModelScope.launch {
-            _ui.update { it.copy(busy = true, status = "Applying fallback to ${failed.size} refused item(s)...") }
+            _ui.update { it.copy(busy = true, error = null, status = "Applying fallback to ${failed.size} refused item(s)...") }
             val extra = mutableListOf<ExecutionEntry>()
-            failed.forEachIndexed { idx, entry ->
-                val c = s.candidates.firstOrNull { it.packageName == entry.packageName } ?: return@forEachIndexed
-                if (c.isAlreadyOff) return@forEachIndexed
-                _ui.update { it.copy(status = "[${idx + 1}/${failed.size}] Fallback ${entry.fallbackAction!!.label}: ${c.displayName}") }
-                val fbRes = engine.executeOne(scan.device, c.copy(action = entry.fallbackAction!!), scan.before.rawDisabled, false)
-                extra.add(fbRes.copy(fallbackApplied = true))
-            }
-            val updatedHistory = engine.recordSuccessfulChanges(scan.device, extra)
-            _ui.update {
-                it.copy(
-                    busy = false,
-                    logs = it.logs + extra,
-                    revertHistory = updatedHistory,
-                    status = "Fallback pass finished."
-                )
+            try {
+                if (!adb.isConnected && !adb.ensureConnected(forceReconnect = true)) {
+                    throw AdbDisconnectedException("ADB disconnected. Tap Reconnect first.")
+                }
+                for ((idx, entry) in failed.withIndex()) {
+                    val c = s.candidates.firstOrNull { it.packageName == entry.packageName } ?: continue
+                    if (c.isAlreadyOff) continue
+                    _ui.update { it.copy(status = "[${idx + 1}/${failed.size}] Fallback ${entry.fallbackAction!!.label}: ${c.displayName}") }
+                    val fbRes = engine.executeOne(scan.device, c.copy(action = entry.fallbackAction!!), scan.before.rawDisabled, false)
+                    extra.add(fbRes.copy(fallbackApplied = true))
+                }
+                val updatedHistory = engine.recordSuccessfulChanges(scan.device, extra)
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        logs = it.logs + extra,
+                        revertHistory = updatedHistory,
+                        status = "Fallback pass finished."
+                    )
+                }
+            } catch (e: Throwable) {
+                val updatedHistory = if (extra.isNotEmpty()) engine.recordSuccessfulChanges(scan.device, extra) else _ui.value.revertHistory
+                val disconnected = adb.isConnectionLostError(e)
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        isConnected = if (disconnected) false else it.isConnected,
+                        logs = it.logs + extra,
+                        revertHistory = updatedHistory,
+                        error = if (disconnected) "ADB disconnected during fallback. Completed items saved to Revert tab." else "Fallback error: ${e.message}"
+                    )
+                }
             }
         }
     }
 
     fun revertOne(record: RevertRecord) {
-        if (!_ui.value.isConnected) {
-            _ui.update { it.copy(error = "Connect to the phone over ADB first to revert changes.") }
-            return
-        }
+        if (_ui.value.busy) return
         viewModelScope.launch {
             _ui.update { it.copy(busy = true, error = null, status = "Reverting ${record.displayName}...") }
+            if (!adb.isConnected && !adb.ensureConnected(forceReconnect = true)) {
+                _ui.update { it.copy(busy = false, isConnected = false, error = "ADB disconnected. Tap Reconnect first to revert.") }
+                return@launch
+            }
             val (ok, msg) = engine.revertRecord(record)
             val updated = if (ok) engine.removeRevertRecord(record.id) else _ui.value.revertHistory
             val line = "${if (ok) "✓" else "✕"} ${record.displayName} (${record.actionLabel}): $msg"
             _ui.update {
                 it.copy(
                     busy = false,
+                    isConnected = adb.isConnected,
                     revertHistory = updated,
                     revertLogs = (listOf(line) + it.revertLogs).take(50),
                     status = if (ok) "Reverted ${record.displayName}." else "Revert failed: $msg",
@@ -411,18 +537,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun revertAll() {
+        if (_ui.value.busy) return
         val list = _ui.value.revertHistory.toList()
         if (list.isEmpty()) return
-        if (!_ui.value.isConnected) {
-            _ui.update { it.copy(error = "Connect to the phone over ADB first to revert changes.") }
-            return
-        }
         viewModelScope.launch {
             _ui.update { it.copy(busy = true, error = null, status = "Reverting ${list.size} change(s)...") }
+            if (!adb.isConnected && !adb.ensureConnected(forceReconnect = true)) {
+                _ui.update { it.copy(busy = false, isConnected = false, error = "ADB disconnected. Tap Reconnect first to revert.") }
+                return@launch
+            }
             var okCount = 0
             var failCount = 0
+            var stoppedDisconnect = false
             val newLogs = mutableListOf<String>()
-            list.forEachIndexed { idx, rec ->
+            for ((idx, rec) in list.withIndex()) {
                 _ui.update { it.copy(status = "[${idx + 1}/${list.size}] Reverting ${rec.displayName}...") }
                 val (ok, msg) = engine.revertRecord(rec)
                 if (ok) {
@@ -431,13 +559,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { it.copy(revertHistory = updated) }
                 } else {
                     failCount++
+                    if (!adb.isConnected || msg.contains("disconnected", true) || msg.contains("connect() must be called first", true)) {
+                        stoppedDisconnect = true
+                        newLogs.add("✕ ${rec.displayName}: $msg (stopped — ADB disconnected)")
+                        break
+                    }
                 }
                 newLogs.add("${if (ok) "✓" else "✕"} ${rec.displayName}: $msg")
             }
             _ui.update {
                 it.copy(
                     busy = false,
+                    isConnected = if (stoppedDisconnect) false else adb.isConnected,
                     revertLogs = (newLogs.asReversed() + it.revertLogs).take(50),
+                    error = if (stoppedDisconnect) "ADB disconnected during revert. $okCount restored; reconnect to finish the rest." else null,
                     status = "Revert complete: $okCount restored, $failCount failed. Reboot recommended if system apps were restored."
                 )
             }
@@ -445,43 +580,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun rebootDevice() {
+        if (_ui.value.busy) return
         viewModelScope.launch {
-            _ui.update { it.copy(busy = true, status = "Sending reboot command...") }
-            adb.reboot()
-            _ui.update { it.copy(busy = false, isConnected = false, status = "Reboot sent. Reconnect after unlock to measure Report.") }
+            _ui.update { it.copy(busy = true, error = null, status = "Sending reboot command...") }
+            val res = adb.reboot()
+            res.onSuccess {
+                _ui.update { it.copy(busy = false, isConnected = false, status = "Reboot sent. Reconnect after unlock to measure Report.") }
+            }.onFailure { err ->
+                _ui.update { it.copy(busy = false, isConnected = false, error = err.message ?: "Reboot failed") }
+            }
         }
     }
 
     fun generateReport() {
+        if (_ui.value.busy) return
         val s = _ui.value
         val scan = s.scan ?: return
         viewModelScope.launch {
             _ui.update { it.copy(busy = true, error = null, status = "Capturing after measurements & building report...") }
             try {
+                if (!adb.isConnected && !adb.ensureConnected(forceReconnect = true)) {
+                    throw AdbDisconnectedException("ADB disconnected. Tap Reconnect before measuring report.")
+                }
                 val rep = engine.buildReport(scan, s.logs)
-                _ui.update { it.copy(busy = false, report = rep, step = WizardStep.REPORT, status = "Report ready.") }
-            } catch (e: Exception) {
-                _ui.update { it.copy(busy = false, error = "Report failed: ${e.message}") }
+                _ui.update { it.copy(busy = false, isConnected = adb.isConnected, report = rep, step = WizardStep.REPORT, status = "Report ready.") }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val disconnected = adb.isConnectionLostError(e)
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        isConnected = if (disconnected) false else it.isConnected,
+                        error = if (disconnected) "ADB connection lost. Tap Reconnect and retry Measure Report." else "Report failed: ${e.message}"
+                    )
+                }
             }
         }
     }
 
     fun shareExport(fileName: String) {
-        val app = getApplication<Application>()
-        val file = File(app.filesDir, "exports/$fileName")
-        if (!file.exists()) return
-        val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = when {
-                fileName.endsWith(".csv") -> "text/csv"
-                fileName.endsWith(".md") -> "text/markdown"
-                else -> "text/plain"
+        try {
+            val app = getApplication<Application>()
+            val file = File(app.filesDir, "exports/$fileName")
+            if (!file.exists()) {
+                _ui.update { it.copy(error = "File $fileName not generated yet. Apply changes or measure report first.") }
+                return
             }
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "CleanPhone $fileName")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = when {
+                    fileName.endsWith(".csv") -> "text/csv"
+                    fileName.endsWith(".md") -> "text/markdown"
+                    else -> "text/plain"
+                }
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "CleanPhone $fileName")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(Intent.createChooser(intent, "Share $fileName").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            _ui.update { it.copy(error = "Could not share $fileName: ${e.message}") }
         }
-        app.startActivity(Intent.createChooser(intent, "Share $fileName").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     override fun onCleared() {
