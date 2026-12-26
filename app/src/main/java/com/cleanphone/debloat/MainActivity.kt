@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -29,8 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,7 +142,7 @@ private fun CleanPhoneRoot(vm: MainViewModel, s: UiState) {
                 }
             }
 
-            WizardStep.SETTINGS -> {
+            WizardStep.SETTINGS, WizardStep.PROBLEM_REPORT -> {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -216,7 +220,7 @@ private fun CleanPhoneRoot(vm: MainViewModel, s: UiState) {
         }
 
         // Inline reconnect notice when dropped in background on action screens
-        if (!s.isConnected && s.step != WizardStep.HOME && s.step != WizardStep.CONNECT && s.step != WizardStep.SETTINGS) {
+        if (!s.isConnected && s.step != WizardStep.HOME && s.step != WizardStep.CONNECT && s.step != WizardStep.SETTINGS && s.step != WizardStep.PROBLEM_REPORT) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = Palette.WarnBg,
@@ -309,40 +313,20 @@ private fun CleanPhoneRoot(vm: MainViewModel, s: UiState) {
                 WizardStep.REPORT -> ReportScreen(s, vm, tap)
                 WizardStep.REVERT -> RevertScreen(s, vm, tap)
                 WizardStep.SETTINGS -> SettingsScreen(s, vm, tap)
+                WizardStep.PROBLEM_REPORT -> ProblemReportScreen(s, vm, tap)
             }
         }
-    }
-
-    if (s.showLicencesDialog) {
-        AlertDialog(
-            onDismissRequest = { vm.setShowLicencesDialog(false) },
-            containerColor = Palette.Surface,
-            titleContentColor = Palette.TextPrimary,
-            textContentColor = Palette.TextSecondary,
-            title = { Text("Open-source licences", fontSize = 17.sp, fontWeight = FontWeight.Medium) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LicenceRow("libadb-android 3.1.1", "MuntashirAkon · GPL-3.0 / Apache-2.0")
-                    LicenceRow("Universal Android Debloater NG", "uad_lists.json · GPL-3.0")
-                    LicenceRow("BouncyCastle 1.81", "MIT Licence")
-                    LicenceRow("Conscrypt 2.5.3", "Apache-2.0")
-                    LicenceRow("Jetpack Compose & AndroidX", "Apache-2.0")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { vm.setShowLicencesDialog(false) }) {
-                    Text("Close", color = Palette.TextPrimary)
-                }
-            }
-        )
     }
 }
 
 @Composable
 private fun LicenceRow(name: String, detail: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
-        Text(detail, fontSize = 11.sp, color = Palette.TextMuted)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Text(name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
+        Text(detail, fontSize = 12.sp, color = Palette.TextMuted)
     }
 }
 
@@ -355,6 +339,7 @@ private fun screenTitle(step: WizardStep): String = when (step) {
     WizardStep.REPORT -> "Report"
     WizardStep.REVERT -> "Restore point"
     WizardStep.SETTINGS -> "App settings"
+    WizardStep.PROBLEM_REPORT -> "Report a problem"
 }
 
 @Composable
@@ -541,9 +526,17 @@ private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var showLicencesSheet by remember { mutableStateOf(false) }
+    var showPrivacySheet by remember { mutableStateOf(false) }
+    var showConnectionSheet by remember { mutableStateOf(false) }
+    var showResetKeyConfirm by remember { mutableStateOf(false) }
+    var showDeleteAllConfirm by remember { mutableStateOf(false) }
+    var copiedNotice by remember { mutableStateOf(false) }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
@@ -616,6 +609,18 @@ private fun SettingsScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                 }
                 CardDivider()
                 ChevronRow(
+                    title = "Check for updates",
+                    subtitle = "Opens GitHub releases",
+                    onClick = {
+                        tap()
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Piyushjaiswal0/clean-my-phone/releases"))
+                            context.startActivity(intent)
+                        }
+                    }
+                )
+                CardDivider()
+                ChevronRow(
                     title = "Source repository",
                     subtitle = "github.com/Piyushjaiswal0/clean-my-phone",
                     onClick = {
@@ -626,16 +631,338 @@ private fun SettingsScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                         }
                     }
                 )
-                CardDivider()
+            }
+        }
+
+        item {
+            GroupedCard {
                 ChevronRow(
                     title = "Licences",
                     onClick = {
                         tap()
-                        vm.setShowLicencesDialog(true)
+                        showLicencesSheet = true
+                    }
+                )
+                CardDivider()
+                ChevronRow(
+                    title = "Privacy",
+                    onClick = {
+                        tap()
+                        showPrivacySheet = true
+                    }
+                )
+                CardDivider()
+                ChevronRow(
+                    title = "Report a problem",
+                    onClick = {
+                        tap()
+                        vm.openProblemReport()
+                    }
+                )
+                CardDivider()
+                ChevronRow(
+                    title = "Connection details",
+                    onClick = {
+                        tap()
+                        copiedNotice = false
+                        showConnectionSheet = true
                     }
                 )
             }
         }
+
+        item {
+            GroupedCard {
+                ChevronRow(
+                    title = "Reset my key",
+                    subtitle = "Every phone will ask to pair with this app again.",
+                    onClick = {
+                        tap()
+                        showResetKeyConfirm = true
+                    }
+                )
+                CardDivider()
+                ChevronRow(
+                    title = "Delete everything",
+                    subtitle = "Deletes saved devices, restore points, exports, and key from this phone. Phones themselves are not changed.",
+                    onClick = {
+                        tap()
+                        showDeleteAllConfirm = true
+                    }
+                )
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    if (showLicencesSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showLicencesSheet = false },
+            containerColor = Palette.Surface,
+            contentColor = Palette.TextPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Licences", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
+                GroupedCard {
+                    LicenceRow("libadb-android 3.1.1", "MuntashirAkon · GPL-3.0 / Apache-2.0")
+                    CardDivider()
+                    LicenceRow("Universal Android Debloater NG", "uad_lists.json · GPL-3.0")
+                    CardDivider()
+                    LicenceRow("BouncyCastle 1.81", "MIT Licence")
+                    CardDivider()
+                    LicenceRow("Conscrypt 2.5.3", "Apache-2.0")
+                    CardDivider()
+                    LicenceRow("Jetpack Compose & AndroidX", "Apache-2.0")
+                }
+            }
+        }
+    }
+
+    if (showPrivacySheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showPrivacySheet = false },
+            containerColor = Palette.Surface,
+            contentColor = Palette.TextPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Privacy", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
+                Text(
+                    "Nothing leaves your phone on its own. CleanPhone connects directly to your phone or another phone on your local Wi-Fi over ADB.",
+                    fontSize = 14.sp,
+                    color = Palette.TextSecondary,
+                    lineHeight = 20.sp
+                )
+                Text(
+                    "The bundled UAD-ng database stays offline inside the app. Your ADB key, paired devices, restore history, and exports are stored only in app-private storage.",
+                    fontSize = 14.sp,
+                    color = Palette.TextSecondary,
+                    lineHeight = 20.sp
+                )
+                Text(
+                    "Problem reports and connection details leave this phone only when you copy, share, or post them yourself. IP addresses are redacted from reports.",
+                    fontSize = 14.sp,
+                    color = Palette.TextSecondary,
+                    lineHeight = 20.sp
+                )
+            }
+        }
+    }
+
+    if (showConnectionSheet) {
+        val details = remember(s.isConnected, s.mode, s.pairedHosts, s.discovered, s.device, s.connectPort) {
+            vm.buildConnectionDetails()
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showConnectionSheet = false },
+            containerColor = Palette.Surface,
+            contentColor = Palette.TextPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text("Connection details", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
+                Text(
+                    "What this phone sees right now. No Wi-Fi network name, full IP address, serial number, or key is included.",
+                    fontSize = 13.sp,
+                    color = Palette.TextSecondary,
+                    lineHeight = 19.sp
+                )
+                MonoWell(details, maxLines = 16)
+                PrimaryPillButton(
+                    text = if (copiedNotice) "Copied" else "Copy connection details",
+                    onClick = {
+                        tap()
+                        clipboard.setText(AnnotatedString(details))
+                        copiedNotice = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TextButton(
+                        onClick = {
+                            tap()
+                            vm.sharePlainText("CleanPhone connection details", details)
+                        }
+                    ) {
+                        Text("Share", color = Palette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showResetKeyConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetKeyConfirm = false },
+            containerColor = Palette.Surface,
+            titleContentColor = Palette.TextPrimary,
+            textContentColor = Palette.TextSecondary,
+            title = { Text("Reset my key?", fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                Text(
+                    "This deletes your current RSA-2048 ADB key and clears saved paired devices. Every phone will ask to pair with this app again.",
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetKeyConfirm = false }) {
+                    Text("Cancel", color = Palette.TextSecondary)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        tap()
+                        showResetKeyConfirm = false
+                        vm.resetKey()
+                    }
+                ) {
+                    Text("Reset key", color = Palette.Danger, fontWeight = FontWeight.Medium)
+                }
+            }
+        )
+    }
+
+    if (showDeleteAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAllConfirm = false },
+            containerColor = Palette.Surface,
+            titleContentColor = Palette.TextPrimary,
+            textContentColor = Palette.TextSecondary,
+            title = { Text("Delete everything?", fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                Text(
+                    "Deletes saved devices, restore points, exported rollback files, settings, and your ADB key from this phone. Phones themselves are not changed.",
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAllConfirm = false }) {
+                    Text("Cancel", color = Palette.TextSecondary)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        tap()
+                        showDeleteAllConfirm = false
+                        vm.deleteEverything()
+                    }
+                ) {
+                    Text("Delete everything", color = Palette.Danger, fontWeight = FontWeight.Medium)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ProblemReportScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val report = remember(s.device, s.mode, s.isConnected, s.pairedHosts, s.revertHistory, s.logs, s.scanLogs) {
+        vm.buildProblemReport()
+    }
+    var copiedNotice by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            text = "Report a problem",
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Medium,
+            color = Palette.TextPrimary,
+            letterSpacing = (-0.5).sp
+        )
+        Text(
+            text = "Review the details below before you share. IP addresses are removed automatically.",
+            fontSize = 14.sp,
+            color = Palette.TextSecondary,
+            lineHeight = 20.sp
+        )
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Palette.Surface,
+            border = BorderStroke(1.dp, Palette.Hairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = Palette.TextSecondary,
+                    modifier = Modifier.size(18.dp).padding(top = 1.dp)
+                )
+                Text(
+                    text = "Issues on GitHub are public if the repository is public. The app copies this report to your clipboard and opens the new-issue page — nothing is submitted until you paste and post.",
+                    fontSize = 12.sp,
+                    color = Palette.TextSecondary,
+                    lineHeight = 17.sp
+                )
+            }
+        }
+
+        SectionLabel("The report")
+        MonoWell(report, maxLines = 40)
+
+        if (copiedNotice) {
+            Text(
+                "Report copied to clipboard.",
+                fontSize = 12.sp,
+                color = Palette.Good
+            )
+        }
+
+        PrimaryPillButton(
+            text = "Open GitHub",
+            onClick = {
+                tap()
+                clipboard.setText(AnnotatedString(report))
+                copiedNotice = true
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Piyushjaiswal0/clean-my-phone/issues/new"))
+                    context.startActivity(intent)
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinePillButton(
+            text = "Share",
+            onClick = {
+                tap()
+                vm.sharePlainText("CleanPhone problem report", report)
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(16.dp))
     }
 }
 

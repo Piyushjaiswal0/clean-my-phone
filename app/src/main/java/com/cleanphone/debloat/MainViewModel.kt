@@ -106,14 +106,147 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(previousStep = back, step = WizardStep.SETTINGS, error = null) }
     }
 
+    fun openProblemReport() {
+        _ui.update { it.copy(step = WizardStep.PROBLEM_REPORT, error = null) }
+    }
+
     fun navigateBack() {
         val cur = _ui.value.step
         val target = when (cur) {
+            WizardStep.PROBLEM_REPORT -> WizardStep.SETTINGS
             WizardStep.SETTINGS -> _ui.value.previousStep
             WizardStep.HOME -> WizardStep.HOME
             else -> WizardStep.HOME
         }
         goToStep(target)
+    }
+
+    private fun redactAddresses(text: String): String =
+        text.replace(Regex("""\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b"""), "<redacted-address>")
+
+    fun buildProblemReport(): String {
+        val s = _ui.value
+        val d = s.device
+        val dateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        return buildString {
+            append("CleanPhone: problem report\n")
+            append("App: 1.0.0 (debug)\n")
+            append("Controller phone: ${android.os.Build.BRAND} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\n\n")
+            if (d != null) {
+                append("Target device\n")
+                append("Brand: ${d.brand}\n")
+                append("Manufacturer: ${d.manufacturer}\n")
+                append("Model: ${d.model}\n")
+                append("Android: ${d.release} (SDK ${d.sdk})\n")
+                append("Skin: ${d.skinName} ${d.skinVersion}\n")
+                append("Google Play services/store: ${if (d.hasPlayStore) "yes" else "no"}\n")
+                append("Read date: $dateStr\n\n")
+            } else {
+                append("Target device: not scanned yet\n\n")
+            }
+            append("State\n")
+            append("Mode: ${s.mode.name}\n")
+            append("Connected: ${if (s.isConnected) "yes" else "no"}\n")
+            append("Saved paired devices: ${s.pairedHosts.size}\n")
+            append("Saved revert entries: ${s.revertHistory.size}\n")
+            if (s.logs.isNotEmpty()) {
+                append("\nRecent actions (${s.logs.size})\n")
+                s.logs.takeLast(12).forEach { e ->
+                    val status = if (e.success) "ok" else "failed"
+                    append("- ${e.packageName} [${e.action.label}] -> $status: ${redactAddresses(e.message).take(120)}\n")
+                }
+            }
+            if (s.scanLogs.isNotEmpty()) {
+                append("\nRecent scan log\n")
+                s.scanLogs.takeLast(8).forEach { line ->
+                    append("- ${redactAddresses(line)}\n")
+                }
+            }
+        }.trim()
+    }
+
+    fun buildConnectionDetails(): String {
+        val s = _ui.value
+        val cm = getApplication<Application>().getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val transport = when {
+            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
+            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "Ethernet"
+            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "Mobile data"
+            else -> "Unknown"
+        }
+        val pairCount = s.discovered.count { it.serviceType.contains("pairing") }
+        val connectCount = s.discovered.count { it.serviceType.contains("connect") }
+        return buildString {
+            append("CleanPhone: connection details\n")
+            append("App: 1.0.0\n")
+            append("Network transport: $transport\n")
+            append("Mode: ${if (s.mode == ConnectionMode.THIS_PHONE) "This phone (Wireless debugging)" else "Another phone (Wi-Fi ADB)"}\n")
+            append("ADB connected: ${if (s.isConnected) "yes" else "no"}\n")
+            append("Saved paired devices: ${s.pairedHosts.size}\n")
+            append("Last target model: ${s.device?.fullName ?: "none"}\n")
+            append("mDNS services seen: $pairCount pairing, $connectCount connect\n")
+            append("Connect port configured: ${if (s.connectPort.isNotBlank()) "yes" else "default (5555)"}\n")
+            append("Addresses, Wi-Fi names, serial numbers and keys are omitted.")
+        }
+    }
+
+    fun sharePlainText(subject: String, body: String) {
+        try {
+            val app = getApplication<Application>()
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, body)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(Intent.createChooser(intent, subject).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            _ui.update { it.copy(error = "Could not share: ${e.message}") }
+        }
+    }
+
+    fun resetKey() {
+        if (_ui.value.busy) return
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, status = "Resetting phone key...") }
+            val newFp = adb.resetKey()
+            prefs.edit()
+                .remove("paired_hosts")
+                .apply()
+            _ui.update {
+                it.copy(
+                    busy = false,
+                    isConnected = false,
+                    pairedHosts = emptySet(),
+                    showPairing = true,
+                    certFingerprint = newFp,
+                    status = "Phone key reset. Phones will ask to pair again."
+                )
+            }
+        }
+    }
+
+    fun deleteEverything() {
+        if (_ui.value.busy) return
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, status = "Deleting saved data...") }
+            scanJob?.cancel()
+            timerJob?.cancel()
+            adb.stopDiscovery()
+            val newFp = adb.resetKey()
+            val app = getApplication<Application>()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                File(app.filesDir, "rollback_history.json").delete()
+                File(app.filesDir, "exports").deleteRecursively()
+            }
+            prefs.edit().clear().apply()
+            _ui.value = UiState(
+                step = WizardStep.HOME,
+                certFingerprint = newFp,
+                status = "All saved app data deleted."
+            )
+        }
     }
 
     fun syncConnectionState() {

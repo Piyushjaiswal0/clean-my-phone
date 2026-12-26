@@ -58,6 +58,17 @@ class CleanPhoneAdbManager private constructor(
             }
         }
 
+        fun resetInstance(context: Context): CleanPhoneAdbManager {
+            return synchronized(this) {
+                try { instance?.disconnect() } catch (_: Exception) {}
+                val app = context.applicationContext
+                File(app.filesDir, KEY_FILE).delete()
+                File(app.filesDir, CERT_FILE).delete()
+                instance = null
+                create(app).also { instance = it }
+            }
+        }
+
         private fun create(context: Context): CleanPhoneAdbManager {
             val bcProvider = BouncyCastleProvider()
             val keyFile = File(context.filesDir, KEY_FILE)
@@ -128,6 +139,19 @@ class AdbClient(private val context: Context) {
         } catch (_: Exception) {
             "Generated on first connect"
         }
+    }
+
+    suspend fun resetKey(): String = withContext(Dispatchers.IO) {
+        clearEndpoint()
+        CleanPhoneAdbManager.resetInstance(context)
+        notifyConnected(false)
+        getCertFingerprint()
+    }
+
+    fun clearEndpoint() {
+        lastHost = null
+        lastPort = null
+        lastWasLocalAuto = false
     }
 
     fun rememberEndpoint(host: String, port: Int, isLocalAuto: Boolean = false) {

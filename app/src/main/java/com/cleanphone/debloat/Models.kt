@@ -13,7 +13,8 @@ enum class WizardStep {
     APPLY,
     REPORT,
     REVERT,
-    SETTINGS
+    SETTINGS,
+    PROBLEM_REPORT
 }
 
 enum class ScanStepState {
