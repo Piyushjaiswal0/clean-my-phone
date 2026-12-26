@@ -31,11 +31,17 @@ data class ScanStep(
 )
 
 enum class CandidateGroup(val label: String) {
-    GROUP_A("Group A — Glance, Ads & Stores"),
-    GROUP_B_RECOMMENDED("Group B — Recommended"),
-    GROUP_B_ADVANCED("Group B — Advanced"),
-    GROUP_B_EXPERT("Group B — Expert (disable only)"),
-    GROUP_C("Group C — Background Restrict")
+    GROUP_A("Ads & Feeds"),
+    GROUP_B_RECOMMENDED("Recommended"),
+    GROUP_B_ADVANCED("Advanced"),
+    GROUP_B_EXPERT("Expert (Caution)"),
+    GROUP_C("Background Limit")
+}
+
+enum class SortMode(val label: String) {
+    DEFAULT("Default"),
+    SIZE("Largest size"),
+    RAM("Highest RAM")
 }
 
 enum class DebloatAction(val label: String) {
@@ -77,6 +83,9 @@ data class DeviceInfo(
     val userCount: Int = 1,
     val limitsNote: String = ""
 ) {
+    val fullName: String
+        get() = if (brand.isNotBlank() && model.startsWith(brand, ignoreCase = true)) model else "$brand $model".trim()
+
     val isColorOsFamily: Boolean
         get() {
             val s = "$skinName $brand $manufacturer".lowercase()
@@ -142,6 +151,8 @@ data class Candidate(
     val isAlreadyOff: Boolean = false,
     val isPartnerPreload: Boolean = false,
     val warning: String? = null,
+    val sizeBytes: Long = 0L,
+    val ramKb: Long = 0L,
     val selected: Boolean = false
 )
 

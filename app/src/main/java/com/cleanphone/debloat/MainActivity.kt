@@ -357,7 +357,7 @@ private fun ScanScreen(s: UiState, vm: MainViewModel) {
                     )
                     s.device?.let { d ->
                         Spacer(Modifier.height(2.dp))
-                        Text("${d.brand} ${d.model} • Android ${d.release} (${d.skinName} ${d.skinVersion})", fontSize = 12.sp, color = Accent)
+                        Text("${d.fullName} • Android ${d.release} (${d.skinName} ${d.skinVersion})", fontSize = 12.sp, color = Accent)
                         Text(d.limitsNote, fontSize = 11.sp, color = Warn)
                     }
                 }
@@ -444,19 +444,53 @@ private fun ScanScreen(s: UiState, vm: MainViewModel) {
     }
 }
 
+private fun formatBytesMb(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) "${"%.1f".format(mb / 1024.0)} GB" else "${"%.0f".format(mb)} MB"
+}
+
+private fun formatRamMb(kb: Long): String {
+    val mb = kb / 1024.0
+    return if (mb >= 1024.0) "${"%.1f".format(mb / 1024.0)} GB" else "${"%.0f".format(mb)} MB"
+}
+
 @Composable
 private fun ReviewScreen(s: UiState, vm: MainViewModel) {
     val scan = s.scan ?: return
-    val filtered = s.candidates.filter {
+    val baseFiltered = s.candidates.filter {
         it.group == s.activeGroup &&
-            (s.searchQuery.isBlank() || it.displayName.contains(s.searchQuery, true) || it.packageName.contains(s.searchQuery, true))
+            (s.searchQuery.isBlank() || it.displayName.contains(s.searchQuery, true) || it.packageName.contains(s.searchQuery, true) || it.description.contains(s.searchQuery, true))
+    }
+    val filtered = when (s.sortMode) {
+        SortMode.DEFAULT -> baseFiltered
+        SortMode.SIZE -> baseFiltered.sortedWith(compareByDescending<Candidate> { it.sizeBytes }.thenBy { it.displayName.lowercase() })
+        SortMode.RAM -> baseFiltered.sortedWith(compareByDescending<Candidate> { it.ramKb }.thenBy { it.displayName.lowercase() })
     }
     val totalSelected = s.candidates.count { it.selected }
+    var showTopConsumers by remember { mutableStateOf(false) }
+
+    val topStorage = remember(scan) {
+        scan.before.diskSizeByPackageBytes.entries
+            .filter { it.value > 0L }
+            .sortedByDescending { it.value }
+            .take(8)
+    }
+    val topRam = remember(scan) {
+        val grouped = mutableMapOf<String, Long>()
+        scan.before.pssByPackageKb.forEach { (proc, kb) ->
+            val pkg = proc.substringBefore(':')
+            grouped[pkg] = (grouped[pkg] ?: 0L) + kb
+        }
+        grouped.entries
+            .filter { it.value > 0L && it.key.contains('.') }
+            .sortedByDescending { it.value }
+            .take(8)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                "${scan.device.brand} ${scan.device.model} • ${scan.before.totalPackages} apps • ${scan.protectedPackages.size} protected",
+                "${scan.device.fullName} • ${scan.before.totalPackages} apps • ${scan.protectedPackages.size} protected",
                 fontSize = 12.sp, color = Muted
             )
             Text(scan.glanceCheckedNote, fontSize = 11.sp, color = Accent, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -469,14 +503,7 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel) {
                         selected = s.activeGroup == g,
                         onClick = { vm.setActiveGroup(g) },
                         label = {
-                            val short = when (g) {
-                                CandidateGroup.GROUP_A -> "Group A ($sel/$count)"
-                                CandidateGroup.GROUP_B_RECOMMENDED -> "Rec ($sel/$count)"
-                                CandidateGroup.GROUP_B_ADVANCED -> "Adv ($sel/$count)"
-                                CandidateGroup.GROUP_B_EXPERT -> "Exp ($sel/$count)"
-                                CandidateGroup.GROUP_C -> "Bg ($sel/$count)"
-                            }
-                            Text(short, fontSize = 11.sp)
+                            Text("${g.label} ($sel/$count)", fontSize = 11.sp)
                         }
                     )
                 }
@@ -484,12 +511,32 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel) {
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    value = s.searchQuery, onValueChange = vm::updateSearch,
-                    placeholder = { Text("Filter apps...", fontSize = 12.sp) },
-                    singleLine = true, modifier = Modifier.weight(1f)
+                    value = s.searchQuery,
+                    onValueChange = vm::updateSearch,
+                    placeholder = { Text("Search by app name or package...", fontSize = 12.sp) },
+                    trailingIcon = {
+                        if (s.searchQuery.isNotEmpty()) {
+                            TextButton(onClick = { vm.updateSearch("") }) {
+                                Text("×", color = Muted, fontSize = 16.sp)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = { vm.setGroupSelection(s.activeGroup, true) }) { Text("All") }
                 TextButton(onClick = { vm.setGroupSelection(s.activeGroup, false) }) { Text("None") }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                item { Text("Sort:", fontSize = 11.sp, color = Muted) }
+                items(SortMode.entries) { m ->
+                    FilterChip(
+                        selected = s.sortMode == m,
+                        onClick = { vm.setSortMode(m) },
+                        label = { Text(m.label, fontSize = 11.sp) }
+                    )
+                }
             }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -509,17 +556,86 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF10192C)),
+                    modifier = Modifier.fillMaxWidth().clickable { showTopConsumers = !showTopConsumers }
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                "High Storage & RAM Apps",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF38BDF8),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                if (showTopConsumers) "Hide ▲" else "Show ▼",
+                                fontSize = 11.sp,
+                                color = Muted
+                            )
+                        }
+                        if (showTopConsumers) {
+                            Text("Top by storage (app + data + cache):", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Muted)
+                            if (topStorage.isEmpty()) {
+                                Text("Per-app storage sizes not reported by this Android version (diskstats).", fontSize = 11.sp, color = Muted)
+                            } else {
+                                topStorage.forEach { (pkg, bytes) ->
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        Text(pkg, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFE2E8F0), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(formatBytesMb(bytes), fontSize = 11.sp, color = Warn, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text("Top by RAM currently used (PSS):", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Muted)
+                            if (topRam.isEmpty()) {
+                                Text("No per-app RAM entries reported.", fontSize = 11.sp, color = Muted)
+                            } else {
+                                topRam.forEach { (pkg, kb) ->
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        Text(pkg, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFE2E8F0), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(formatRamMb(kb), fontSize = 11.sp, color = Color(0xFF38BDF8), fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        } else {
+                            val topHint = when {
+                                topStorage.isNotEmpty() -> "Largest: ${topStorage.first().key.substringAfterLast('.')} (${formatBytesMb(topStorage.first().value)})"
+                                topRam.isNotEmpty() -> "Highest RAM: ${topRam.first().key.substringAfterLast('.')} (${formatRamMb(topRam.first().value)})"
+                                else -> "Tap to inspect top consumers"
+                            }
+                            Text("$topHint — tap to view top 8 storage & RAM apps.", fontSize = 11.sp, color = Muted)
+                        }
+                    }
+                }
+            }
+
             if (filtered.isEmpty()) {
-                item { Text("No items in this group.", color = Muted, fontSize = 13.sp) }
+                item { Text("No items in this category.", color = Muted, fontSize = 13.sp) }
             }
             items(filtered, key = { it.packageName }) { c ->
+                var expanded by remember(c.packageName) { mutableStateOf(false) }
+                var hasOverflow by remember(c.packageName, c.description) { mutableStateOf(false) }
+                val (recLabel, recColor, recBg) = when (c.group) {
+                    CandidateGroup.GROUP_A, CandidateGroup.GROUP_B_RECOMMENDED ->
+                        Triple("Recommended to remove", Accent, Color(0xFF052E16))
+                    CandidateGroup.GROUP_B_ADVANCED, CandidateGroup.GROUP_C ->
+                        Triple("Optional — review first", Warn, Color(0xFF3B2F0B))
+                    CandidateGroup.GROUP_B_EXPERT ->
+                        Triple("Not recommended", Color(0xFFFCA5A5), Color(0xFF3B1219))
+                }
+
                 Card(
                     colors = CardDefaults.cardColors(containerColor = CardDark),
                     modifier = Modifier.fillMaxWidth().clickable { vm.toggleCandidate(c.packageName) }
                 ) {
                     Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
                         Checkbox(checked = c.selected, onCheckedChange = { vm.toggleCandidate(c.packageName) })
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("${c.id}  ${c.displayName}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                                 if (c.isDownloadedType) Text("† ", color = Warn, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -530,8 +646,61 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel) {
                                     )
                                 }
                             }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Surface(color = recBg, shape = RoundedCornerShape(6.dp)) {
+                                    Text(
+                                        recLabel,
+                                        fontSize = 10.sp,
+                                        color = recColor,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                if (c.sizeBytes > 0L) {
+                                    Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            formatBytesMb(c.sizeBytes),
+                                            fontSize = 10.sp,
+                                            color = Warn,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (c.ramKb > 0L) {
+                                    Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            "${formatRamMb(c.ramKb)} RAM",
+                                            fontSize = 10.sp,
+                                            color = Color(0xFF38BDF8),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(c.packageName, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Muted)
-                            Text(c.description, fontSize = 12.sp, color = Color(0xFFE2E8F0))
+                            Text(
+                                text = c.description,
+                                fontSize = 12.sp,
+                                color = Color(0xFFE2E8F0),
+                                maxLines = if (expanded) Int.MAX_VALUE else 2,
+                                overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+                                onTextLayout = { layout ->
+                                    if (!expanded && layout.hasVisualOverflow) {
+                                        hasOverflow = true
+                                    }
+                                }
+                            )
+                            if (hasOverflow || expanded || c.description.length > 90) {
+                                Text(
+                                    text = if (expanded) "Show less" else "Show more",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF38BDF8),
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clickable { expanded = !expanded }
+                                        .padding(vertical = 2.dp)
+                                )
+                            }
                             Text(
                                 "${c.source}${if (c.isAlreadyOff) " • already off" else ""}${if (c.isPartnerPreload) " • partner preload" else ""} • Lose: ${c.whatYouLose}",
                                 fontSize = 11.sp, color = Muted
@@ -631,7 +800,7 @@ private fun ReportScreen(s: UiState, vm: MainViewModel) {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${rep.device.brand} ${rep.device.model}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(rep.device.fullName, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text("Android ${rep.device.release} • ${rep.device.skinName} ${rep.device.skinVersion}", color = Muted, fontSize = 12.sp)
                     HorizontalDivider(color = Color(0xFF334155))
                     MetricRow("Apps installed", "${rep.before.totalPackages}", "${rep.after.totalPackages}", "${rep.after.totalPackages - rep.before.totalPackages}")

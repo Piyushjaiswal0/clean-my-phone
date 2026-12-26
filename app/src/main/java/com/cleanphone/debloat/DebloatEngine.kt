@@ -183,13 +183,24 @@ class DebloatEngine(
             overlayAllowed = overlayAllowed,
             installExistingSupported = installExistingOk
         )
-        onStep(7, ScanStepState.DONE, "${classified.candidates.size} item(s) ready for review", System.currentTimeMillis() - t7)
-        onLog("✓ Scan finished: ${classified.candidates.size} reviewable item(s)")
+        val ramByPkg = mutableMapOf<String, Long>()
+        before.pssByPackageKb.forEach { (proc, kb) ->
+            val owner = proc.substringBefore(':')
+            ramByPkg[owner] = (ramByPkg[owner] ?: 0L) + kb
+        }
+        val enrichedCandidates = classified.candidates.map { c ->
+            c.copy(
+                sizeBytes = before.diskSizeByPackageBytes[c.packageName] ?: 0L,
+                ramKb = ramByPkg[c.packageName] ?: 0L
+            )
+        }
+        onStep(7, ScanStepState.DONE, "${enrichedCandidates.size} item(s) ready for review", System.currentTimeMillis() - t7)
+        onLog("✓ Scan finished: ${enrichedCandidates.size} reviewable item(s)")
 
         return ScanResult(
             device = device,
             before = before,
-            candidates = classified.candidates,
+            candidates = enrichedCandidates,
             protectedPackages = protected,
             safetyKept = classified.safetyKept,
             probablyYours = classified.probablyYours,

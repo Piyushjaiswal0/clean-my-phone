@@ -537,8 +537,7 @@ class RulesEngine(private val context: Context) {
     }
 
     private fun shortDesc(desc: String): String {
-        val clean = desc.replace("\n", " ").trim()
-        return if (clean.length <= 90) clean else clean.take(87) + "..."
+        return desc.replace(Regex("\\s+"), " ").trim()
     }
 
     companion object {

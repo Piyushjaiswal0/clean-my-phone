@@ -48,6 +48,7 @@ data class UiState(
     val refusalPolicy: RefusalPolicy = RefusalPolicy.ASK,
     val searchQuery: String = "",
     val activeGroup: CandidateGroup = CandidateGroup.GROUP_A,
+    val sortMode: SortMode = SortMode.DEFAULT,
     val progressCurrent: Int = 0,
     val progressTotal: Int = 0,
     val logs: List<ExecutionEntry> = emptyList(),
@@ -168,6 +169,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun updatePairCode(v: String) = _ui.update { it.copy(pairCode = v.filter(Char::isDigit).take(6)) }
     fun updateSearch(v: String) = _ui.update { it.copy(searchQuery = v) }
     fun setActiveGroup(g: CandidateGroup) = _ui.update { it.copy(activeGroup = g) }
+    fun setSortMode(m: SortMode) = _ui.update { it.copy(sortMode = m) }
     fun setRefusalPolicy(p: RefusalPolicy) = _ui.update { it.copy(refusalPolicy = p) }
     fun clearError() = _ui.update { it.copy(error = null) }
     fun goToStep(step: WizardStep) {
