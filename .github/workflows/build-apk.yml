@@ -39,16 +39,25 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
-      - name: Print APK info
+      - name: Rename and inspect APK
         run: |
-          ls -lh app/build/outputs/apk/debug/app-debug.apk
-          sha256sum app/build/outputs/apk/debug/app-debug.apk
+          VER="${GITHUB_REF_NAME#v}"
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            VER="1.0.0"
+          fi
+          APK="cleanMyPhone-${VER}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
+          ls -lh "$APK"
+          sha256sum "$APK" | tee "${APK}.sha256"
+          echo "APK_NAME=$APK" >> "$GITHUB_ENV"
 
-      - name: Upload Debug APK artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: clean-my-phone-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: cleanMyPhone-apk
+          path: |
+            ${{ env.APK_NAME }}
+            ${{ env.APK_NAME }}.sha256
           retention-days: 30
 
       - name: Publish GitHub Release on tag push
@@ -57,9 +66,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          APK="clean-my-phone-${VER}-debug.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
-          sha256sum "$APK" > "${APK}.sha256"
-          gh release create "$GITHUB_REF_NAME" "$APK" "${APK}.sha256" \
+          gh release create "$GITHUB_REF_NAME" "${{ env.APK_NAME }}" "${{ env.APK_NAME }}.sha256" \
             --title "CleanPhone ${VER}" \
             --generate-notes
