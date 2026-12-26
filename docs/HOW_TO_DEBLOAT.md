@@ -19,8 +19,8 @@ Based on the safety rules from [`beebom-team/android-debloat-prompt`](https://gi
 
 ## Step 1: Turn On Debugging
 
-1. Open **Settings → About phone** (on Xiaomi: **About phone → OS version / MIUI version**).
-2. Tap **Build number** 7 times until you see *"You are now a developer"*.
+1. Open **Settings → About phone** (or **About phone → OS / Software version** on some devices).
+2. Tap **Build number** (or OS version) 7 times until you see *"You are now a developer"*.
 3. Go back to **Settings → System → Developer options** (or **Additional settings → Developer options**).
 4. Turn on:
    - **Wireless debugging** (for **This phone** or **Another phone over Wi-Fi**), **OR**
@@ -85,13 +85,11 @@ CleanPhone runs a 7-step scan and sorts apps into clear groups:
 
 ---
 
-## Brand-Specific Notes
+## Manufacturer Behavior Notes
 
-- **Samsung (One UI)**: Glance is inside *Wallpaper services* (`com.samsung.android.dynamiclock`). Keep Knox, `smartcallprovider`, `fmm`, `authfw`, `samsungpass*`, and `rampart`.
-- **Xiaomi / Redmi / POCO (MIUI / HyperOS)**: Watch for `com.miui.android.fashiongallery` (Wallpaper Carousel), `com.miui.msa.global`, and `com.xiaomi.mipicks` (GetApps). HyperOS may refuse uninstalling some Xiaomi user-facing apps (`Failure [-1000]`).
-- **OPPO / realme / OnePlus (ColorOS / OxygenOS)**: Keep `com.coloros.pictorial` (restrict/disable instead of uninstalling if lock-screen settings break), `com.oplus.securepay`, and `com.oplus.phonemanager`. Some ColorOS 16/17 builds block `cmd appops set` over ADB.
-- **vivo / iQOO (Funtouch / OriginOS / vOS)**: Always keep `com.vivo.upslide` (Control Center/Recents), `com.vivo.secime.service` (secure PIN keyboard), `com.vivo.daemonService`, `com.volte.config`, and `com.mediatek.wfo.impl`.
-- **Motorola**: Check `com.glance.lockscreenM`, `com.motorola.smartfeed`, `com.motorola.brapps`, `com.aura.oobe.motorola`, and `com.dti.motorola`. Keep `com.motorola.ccc.ota` (system updates).
+- **Lock-screen feeds**: Some skins bundle lock-screen stories inside *Wallpaper services* or *Wallpaper Carousel* instead of a package named "glance". CleanPhone detects these automatically; if a lock-screen feed is rated `Unsafe` to uninstall, CleanPhone restricts it instead so lock-screen settings don't break.
+- **OEM core services**: CleanPhone automatically protects manufacturer control centers, secure PIN/payment keyboards, caller-ID helpers, VoLTE/VoWiFi services, and system updaters even if third-party lists mark them removable.
+- **Refused removals**: Some Android skins block `pm uninstall --user 0` on built-in app stores or block `cmd appops set` over ADB. CleanPhone logs the refusal and offers safe fallbacks (**Mute**, **Disable**, or **Restrict background**).
 
 ---
 

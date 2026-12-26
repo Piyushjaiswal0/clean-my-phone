@@ -38,7 +38,7 @@ Grab **`cleanMyPhone-1.0.0.apk`** from the [Releases page](https://github.com/Pi
 - **Safe, offline-cached classification**
   - Downloads `uad_lists.json` (~1.64 MB from [Universal Android Debloater NG](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation)) on demand in **App settings → UAD-ng database** and caches it locally (keeps built-in Glance/ad & safety rules even without internet).
   - **Hard Denylist** for core Android, Play Store/Services, WebView, camera, gallery, telephony, VoLTE/VoWiFi, biometrics, lock screen, and emergency alerts.
-  - Brand keep lists for Samsung, vivo/iQOO, OPPO/realme/OnePlus, Xiaomi/Redmi/POCO, and Motorola.
+  - Built-in OEM keep lists for manufacturer control centers, secure PIN keyboards, caller ID, and system services.
   - Dependency checks against staying packages before anything runs.
 - **Clear review & live sorting**
   - 7-step scan with live progress, elapsed timer, and log stream.

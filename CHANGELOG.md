@@ -13,7 +13,7 @@ First public release of CleanPhone (`com.cleanphone.debloat.debug`).
   - **Another phone (Wi-Fi)** (mDNS discovery, TLS pairing, direct TCP port `5555`).
   - **USB cable (OTG)** (phone-to-phone ADB-over-USB Host transport using `UsbManager`, with Android 14+ explicit `PendingIntent` fix).
 - **7-step device scan**: live progress checklist, elapsed timer, log stream, cancel button, device/skin/SDK detection, and before/after storage & RAM snapshots.
-- **UAD-ng + safety rules engine**: bundled offline `uad_lists.json`, Hard Denylist, brand keep lists (Samsung, vivo/iQOO, ColorOS/realme/OnePlus, Xiaomi, Motorola), partner preload tagging, and dependency checks.
+- **UAD-ng + safety rules engine**: Hard Denylist, manufacturer safety keep lists, partner preload tagging, and dependency checks.
 - **Review UX**: plain-word group labels, `Recommended to remove` / `Optional — review first` / `Not recommended` badges, expandable descriptions (`Show more`), search with clear button, sorting (`Default`, `Largest size`, `Highest RAM`), and top-8 `High storage and RAM` card.
 - **Applying changes sorting stage (Concept B)**: animated app tile (icon + name) routed into live **Trash** (uninstall) or **Locked** (disable/hide/mute/restrict) chambers with running counts.
 - **Switched off, Check for leftovers & Restore point**:
