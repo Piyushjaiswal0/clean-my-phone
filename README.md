@@ -39,8 +39,8 @@ Uses the bundled UAD-ng JSON list plus built-in prompt rules:
   - **Group C (opt-in)**: Background restrict (`RUN_ANY_IN_BACKGROUND`, `RUN_IN_BACKGROUND`, standby bucket `restricted`).
 - **Dependency check**: Re-checks `neededBy` and reverse `dependencies` against staying packages before execution.
 
-### 4. Execution, Fallbacks, Revert & Exports (`MainViewModel.kt`, `MainActivity.kt`)
-- 6-tab Compose wizard: **Connect → Scan → Review → Apply → Report → Revert**.
+### 4. UI, Execution, Fallbacks, Revert & Exports (`Theme.kt`, `MainViewModel.kt`, `MainActivity.kt`)
+- Matte graphite Material 3 design system with **Home dashboard** (live status pill, device frame card, grouped action rows), **App settings** (Haptics toggle, Keep screen on toggle, bundled database & SHA-256 ADB key fingerprint, repository link, open-source licences), and full tool screens (**Connect → Scan → Review → Apply → Report → Revert**).
 - One command per package with refusal handling: ColorOS `MANAGE_APP_OPS_MODES`, HyperOS `Failure [-1000]`, `DELETE_FAILED_*`, Android 17+ `only root can delete system app`, auto-mute fallback for refused A4 stores.
 - Configurable refusal policy (`Ask at end`, `Disable`, `Restrict bg`, `Leave`).
 - **In-app Revert tab**: saves successful rollback commands to `filesDir/rollback_history.json` (newest-first, persists across restarts) so you can **Revert** single apps or **Revert All** directly over ADB without a PC, plus immediately writes `rollback.sh`/`rollback.bat`.

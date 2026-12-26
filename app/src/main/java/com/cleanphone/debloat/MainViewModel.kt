@@ -25,7 +25,8 @@ private fun defaultScanSteps(): List<ScanStep> = listOf(
 )
 
 data class UiState(
-    val step: WizardStep = WizardStep.CONNECT,
+    val step: WizardStep = WizardStep.HOME,
+    val previousStep: WizardStep = WizardStep.HOME,
     val mode: ConnectionMode = ConnectionMode.THIS_PHONE,
     val host: String = "127.0.0.1",
     val connectPort: String = "",
@@ -54,7 +55,12 @@ data class UiState(
     val logs: List<ExecutionEntry> = emptyList(),
     val report: ReportData? = null,
     val revertHistory: List<RevertRecord> = emptyList(),
-    val revertLogs: List<String> = emptyList()
+    val revertLogs: List<String> = emptyList(),
+    val hapticsEnabled: Boolean = true,
+    val keepScreenOn: Boolean = true,
+    val certFingerprint: String = "",
+    val showLicencesDialog: Boolean = false,
+    val lastCheckedLabel: String = ""
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -72,6 +78,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         adb.onConnectionChanged = { connected ->
             _ui.update { it.copy(isConnected = connected) }
         }
+        viewModelScope.launch {
+            val fp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                adb.getCertFingerprint()
+            }
+            _ui.update { it.copy(certFingerprint = fp) }
+        }
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("haptics_enabled", enabled).apply()
+        _ui.update { it.copy(hapticsEnabled = enabled) }
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        prefs.edit().putBoolean("keep_screen_on", enabled).apply()
+        _ui.update { it.copy(keepScreenOn = enabled) }
+    }
+
+    fun setShowLicencesDialog(show: Boolean) {
+        _ui.update { it.copy(showLicencesDialog = show) }
+    }
+
+    fun openSettings() {
+        val cur = _ui.value.step
+        val back = if (cur == WizardStep.SETTINGS) _ui.value.previousStep else cur
+        _ui.update { it.copy(previousStep = back, step = WizardStep.SETTINGS, error = null) }
+    }
+
+    fun navigateBack() {
+        val cur = _ui.value.step
+        val target = when (cur) {
+            WizardStep.SETTINGS -> _ui.value.previousStep
+            WizardStep.HOME -> WizardStep.HOME
+            else -> WizardStep.HOME
+        }
+        goToStep(target)
     }
 
     fun syncConnectionState() {
@@ -80,7 +122,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update {
                 it.copy(
                     isConnected = real,
-                    status = if (!real && it.step != WizardStep.CONNECT) "ADB disconnected. Tap Reconnect or open Connect tab." else it.status
+                    status = if (!real && it.step != WizardStep.CONNECT && it.step != WizardStep.HOME && it.step != WizardStep.SETTINGS)
+                        "ADB disconnected. Tap Reconnect or open Connect."
+                    else it.status
                 )
             }
         }
@@ -104,10 +148,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 s.mode == ConnectionMode.THIS_PHONE && port == null -> adb.autoConnectLocal(6000)
                 s.host.isNotBlank() && port != null -> adb.connect(s.host, port)
                 s.host.isNotBlank() && s.mode == ConnectionMode.ANOTHER_PHONE -> adb.connect(s.host, 5555)
-                else -> Result.failure(IllegalStateException("Open Connect tab to enter IP and port."))
+                else -> Result.failure(IllegalStateException("Open Connect to enter IP and port."))
             }
             res.onSuccess {
-                _ui.update { it.copy(busy = false, isConnected = true, error = null, status = "Reconnected to ADB!") }
+                _ui.update { it.copy(busy = false, isConnected = true, error = null, status = "Connected") }
             }.onFailure { err ->
                 _ui.update { it.copy(busy = false, isConnected = false, error = err.message ?: "Reconnect failed") }
             }
@@ -122,13 +166,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val mode = runCatching { ConnectionMode.valueOf(modeName ?: "") }.getOrDefault(ConnectionMode.THIS_PHONE)
         val alreadyPaired = paired.contains(lastHost)
         val history = engine.loadRevertHistory()
+        val haptics = prefs.getBoolean("haptics_enabled", true)
+        val keepAwake = prefs.getBoolean("keep_screen_on", true)
+        val lastChecked = prefs.getString("last_checked_label", "") ?: ""
         return UiState(
             mode = mode,
             host = lastHost,
             connectPort = lastPort,
             pairedHosts = paired,
             showPairing = !alreadyPaired,
-            revertHistory = history
+            revertHistory = history,
+            hapticsEnabled = haptics,
+            keepScreenOn = keepAwake,
+            lastCheckedLabel = lastChecked
         )
     }
 
@@ -347,12 +397,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     onLog = ::appendScanLog,
                     onStep = ::updateScanStep
                 )
+                val checkedDate = java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.US).format(java.util.Date())
+                prefs.edit().putString("last_checked_label", checkedDate).apply()
                 _ui.update {
                     it.copy(
                         busy = false,
                         scan = scan,
                         candidates = scan.candidates,
-                        status = "Scan complete in ${it.scanElapsedSec}s: ${scan.candidates.size} items found.",
+                        lastCheckedLabel = checkedDate,
+                        status = "Scan complete in ${it.scanElapsedSec}s · ${scan.candidates.size} items",
                         step = WizardStep.REVIEW
                     )
                 }

@@ -1,59 +1,68 @@
 package com.cleanphone.debloat
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val BgDark = Color(0xFF0B1120)
-private val CardDark = Color(0xFF151E32)
-private val Accent = Color(0xFF22C55E)
-private val Warn = Color(0xFFF59E0B)
-private val Err = Color(0xFFEF4444)
-private val Muted = Color(0xFF94A3B8)
-
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        enableEdgeToEdge()
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    background = BgDark,
-                    surface = CardDark,
-                    primary = Accent,
-                    secondary = Color(0xFF38BDF8),
-                    error = Err,
-                    onBackground = Color.White,
-                    onSurface = Color.White
-                )
-            ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = BgDark) {
-                    CleanPhoneApp(vm)
+            val s by vm.ui.collectAsState()
+
+            // Dynamically honor the App settings "Keep screen on" toggle
+            LaunchedEffect(s.keepScreenOn) {
+                if (s.keepScreenOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+
+            CleanPhoneTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
+                    CleanPhoneRoot(vm, s)
                 }
             }
         }
     }
+
     override fun onResume() {
         super.onResume()
         vm.onAppResume()
@@ -66,104 +75,466 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun CleanPhoneApp(vm: MainViewModel) {
-    val s by vm.ui.collectAsState()
+private fun CleanPhoneRoot(vm: MainViewModel, s: UiState) {
+    val haptic = LocalHapticFeedback.current
+    val tap: () -> Unit = {
+        if (s.hapticsEnabled) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
 
-    Column(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
-        // Header
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("CleanPhone", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    if (s.isConnected) "ADB Connected" else "Offline",
-                    fontSize = 12.sp,
-                    color = if (s.isConnected) Accent else Muted,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            StepTabs(s.step) { target ->
-                if (target == WizardStep.CONNECT || target == WizardStep.REVERT || s.isConnected || s.scan != null || s.report != null) {
-                    vm.goToStep(target)
+    // Intercept system back button inside sub-screens
+    BackHandler(enabled = s.step != WizardStep.HOME) {
+        tap()
+        vm.navigateBack()
+    }
+
+    val statusLabel = when {
+        s.isConnected && s.device != null -> "${s.device.fullName} · Connected"
+        s.isConnected -> "Phone · Connected"
+        s.pairedHosts.isNotEmpty() -> "Phone · Debugging off"
+        else -> "Phone · Offline"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Palette.Background)
+            .systemBarsPadding()
+    ) {
+        // Top chrome varies cleanly between Home, Settings, and inner tool screens
+        when (s.step) {
+            WizardStep.HOME -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    StatusPill(
+                        label = statusLabel,
+                        connected = s.isConnected,
+                        onClick = {
+                            tap()
+                            vm.goToStep(WizardStep.CONNECT)
+                        },
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                    IconButton(
+                        onClick = {
+                            tap()
+                            vm.openSettings()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "App settings",
+                            tint = Palette.TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
-        }
 
-        if (!s.isConnected && s.step != WizardStep.CONNECT) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF3B2F0B)),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-            ) {
+            WizardStep.SETTINGS -> {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
                 ) {
+                    IconButton(
+                        onClick = {
+                            tap()
+                            vm.navigateBack()
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Palette.TextPrimary
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            tap()
+                            vm.goToStep(WizardStep.HOME)
+                        },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Home",
+                            tint = Palette.TextPrimary
+                        )
+                    }
                     Text(
-                        "ADB disconnected in background",
-                        color = Warn,
-                        fontSize = 12.sp,
+                        text = screenTitle(s.step),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Palette.TextPrimary,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = vm::reconnect, enabled = !s.busy) {
-                        Text("Reconnect", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    StatusPill(
+                        label = if (s.isConnected) "Connected" else "Offline",
+                        connected = s.isConnected,
+                        onClick = {
+                            tap()
+                            vm.goToStep(WizardStep.CONNECT)
+                        }
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = {
+                            tap()
+                            vm.openSettings()
+                        },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "App settings",
+                            tint = Palette.TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
         }
 
-        if (s.error != null) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF3B1219)),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+        // Inline reconnect notice when dropped in background on action screens
+        if (!s.isConnected && s.step != WizardStep.HOME && s.step != WizardStep.CONNECT && s.step != WizardStep.SETTINGS) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Palette.WarnBg,
+                border = BorderStroke(1.dp, Palette.Warn.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
-                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(s.error ?: "", color = Color(0xFFFCA5A5), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = vm::clearError) { Text("OK", color = Color.White) }
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WifiOff,
+                        contentDescription = null,
+                        tint = Palette.Warn,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "ADB disconnected in background",
+                        color = Palette.Warn,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            tap()
+                            vm.reconnect()
+                        },
+                        enabled = !s.busy
+                    ) {
+                        Text("Reconnect", color = Palette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }
 
-        if (s.busy) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        // Error banner
+        if (s.error != null) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Palette.DangerBg,
+                border = BorderStroke(1.dp, Palette.Danger.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = Palette.Danger,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = s.error,
+                        color = Palette.TextPrimary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = vm::clearError) {
+                        Text("Dismiss", color = Palette.TextSecondary, fontSize = 12.sp)
+                    }
+                }
+            }
         }
 
-        Text(
-            s.status,
-            fontSize = 12.sp,
-            color = Muted,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-        )
+        if (s.busy && s.step != WizardStep.SCAN && s.step != WizardStep.APPLY) {
+            LinearProgressIndicator(
+                color = Palette.TextPrimary,
+                trackColor = Palette.SurfaceRaised,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+        }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (s.step) {
-                WizardStep.CONNECT -> ConnectScreen(s, vm)
-                WizardStep.SCAN -> ScanScreen(s, vm)
-                WizardStep.REVIEW -> ReviewScreen(s, vm)
-                WizardStep.APPLY -> ApplyScreen(s, vm)
-                WizardStep.REPORT -> ReportScreen(s, vm)
-                WizardStep.REVERT -> RevertScreen(s, vm)
+                WizardStep.HOME -> HomeScreen(s, vm, tap)
+                WizardStep.CONNECT -> ConnectScreen(s, vm, tap)
+                WizardStep.SCAN -> ScanScreen(s, vm, tap)
+                WizardStep.REVIEW -> ReviewScreen(s, vm, tap)
+                WizardStep.APPLY -> ApplyScreen(s, vm, tap)
+                WizardStep.REPORT -> ReportScreen(s, vm, tap)
+                WizardStep.REVERT -> RevertScreen(s, vm, tap)
+                WizardStep.SETTINGS -> SettingsScreen(s, vm, tap)
             }
         }
+    }
+
+    if (s.showLicencesDialog) {
+        AlertDialog(
+            onDismissRequest = { vm.setShowLicencesDialog(false) },
+            containerColor = Palette.Surface,
+            titleContentColor = Palette.TextPrimary,
+            textContentColor = Palette.TextSecondary,
+            title = { Text("Open-source licences", fontSize = 17.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LicenceRow("libadb-android 3.1.1", "MuntashirAkon · GPL-3.0 / Apache-2.0")
+                    LicenceRow("Universal Android Debloater NG", "uad_lists.json · GPL-3.0")
+                    LicenceRow("BouncyCastle 1.81", "MIT Licence")
+                    LicenceRow("Conscrypt 2.5.3", "Apache-2.0")
+                    LicenceRow("Jetpack Compose & AndroidX", "Apache-2.0")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.setShowLicencesDialog(false) }) {
+                    Text("Close", color = Palette.TextPrimary)
+                }
+            }
+        )
     }
 }
 
 @Composable
-private fun StepTabs(current: WizardStep, onClick: (WizardStep) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(WizardStep.entries) { step ->
-            val active = step == current
+private fun LicenceRow(name: String, detail: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
+        Text(detail, fontSize = 11.sp, color = Palette.TextMuted)
+    }
+}
+
+private fun screenTitle(step: WizardStep): String = when (step) {
+    WizardStep.HOME -> "CleanPhone"
+    WizardStep.CONNECT -> "Connect"
+    WizardStep.SCAN -> "Phone scan"
+    WizardStep.REVIEW -> "Review apps"
+    WizardStep.APPLY -> "Applying changes"
+    WizardStep.REPORT -> "Report"
+    WizardStep.REVERT -> "Restore point"
+    WizardStep.SETTINGS -> "App settings"
+}
+
+@Composable
+private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
+    val deviceTitle = s.device?.fullName ?: if (s.mode == ConnectionMode.THIS_PHONE) "This phone" else "Remote phone"
+    val deviceMeta = when {
+        s.scan != null && s.lastCheckedLabel.isNotBlank() ->
+            "Checked ${s.lastCheckedLabel} · ${s.candidates.size} items"
+        s.lastCheckedLabel.isNotBlank() -> "Checked ${s.lastCheckedLabel}"
+        s.isConnected -> "Ready to scan"
+        s.pairedHosts.isNotEmpty() -> "Paired · enable Wireless debugging to connect"
+        else -> "Connect over Wireless debugging or Wi-Fi ADB"
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            Text(
+                text = "CleanPhone",
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Medium,
+                color = Palette.TextPrimary,
+                letterSpacing = (-0.5).sp
+            )
+        }
+
+        // Hero Device Frame Card (reference image 2 layout, quiet graphite craft)
+        item {
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (active) Accent else CardDark,
-                modifier = Modifier.clickable { onClick(step) }
+                shape = RoundedCornerShape(24.dp),
+                color = Palette.Surface,
+                border = BorderStroke(1.dp, Palette.HairlineStrong),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = step.name.lowercase().replaceFirstChar { it.uppercase() },
-                    color = if (active) Color(0xFF052E16) else Muted,
-                    fontSize = 12.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(148.dp)
+                            .background(Palette.Well, RoundedCornerShape(14.dp))
+                            .border(1.dp, Palette.Hairline, RoundedCornerShape(14.dp))
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Smartphone,
+                                contentDescription = null,
+                                tint = if (s.isConnected) Palette.TextPrimary else Palette.TextMuted,
+                                modifier = Modifier.size(34.dp)
+                            )
+                            if (s.scan != null) {
+                                Text(
+                                    text = "${s.scan.before.totalPackages} apps · ${s.scan.protectedPackages.size} protected",
+                                    fontSize = 12.sp,
+                                    color = Palette.TextSecondary,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            } else {
+                                Text(
+                                    text = if (s.isConnected) "ADB session active" else "No active session",
+                                    fontSize = 12.sp,
+                                    color = Palette.TextMuted
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = deviceTitle,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Palette.TextPrimary
+                            )
+                            Text(
+                                text = deviceMeta,
+                                fontSize = 12.sp,
+                                color = Palette.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        OutlinePillButton(
+                            text = if (s.isConnected) "Manage" else "Connect",
+                            onClick = {
+                                tap()
+                                vm.goToStep(WizardStep.CONNECT)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Primary CTA pill (matches quiet tonal pill feel from reference image 2)
+        item {
+            PrimaryPillButton(
+                text = when {
+                    !s.isConnected -> "Connect phone"
+                    s.scan == null -> "Scan phone"
+                    else -> "Run scan again"
+                },
+                tonal = true,
+                enabled = !s.busy,
+                onClick = {
+                    tap()
+                    if (!s.isConnected) {
+                        vm.goToStep(WizardStep.CONNECT)
+                    } else {
+                        vm.goToStep(WizardStep.SCAN)
+                        vm.runScan()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        // Grouped action rows
+        item {
+            GroupedCard {
+                ChevronRow(
+                    title = "Review apps",
+                    subtitle = if (s.scan != null) {
+                        "${s.candidates.size} items · ${s.candidates.count { it.selected }} selected"
+                    } else {
+                        "Run a scan to inspect bloatware and ads"
+                    },
+                    onClick = {
+                        tap()
+                        vm.goToStep(if (s.scan != null) WizardStep.REVIEW else if (s.isConnected) WizardStep.SCAN else WizardStep.CONNECT)
+                    }
+                )
+                CardDivider()
+                ChevronRow(
+                    title = "High storage and RAM",
+                    subtitle = if (s.scan != null) "Inspect largest apps and background memory" else "Measured during scan",
+                    onClick = {
+                        tap()
+                        vm.goToStep(if (s.scan != null) WizardStep.REVIEW else if (s.isConnected) WizardStep.SCAN else WizardStep.CONNECT)
+                    }
+                )
+                CardDivider()
+                ChevronRow(
+                    title = "Restore point (${s.revertHistory.size})",
+                    subtitle = if (s.revertHistory.isEmpty()) "No saved actions yet" else "Undo any previous change",
+                    onClick = {
+                        tap()
+                        vm.goToStep(WizardStep.REVERT)
+                    }
+                )
+                CardDivider()
+                ChevronRow(
+                    title = "Report",
+                    subtitle = if (s.report != null) "Before and after summary ready" else "Measured after applying changes",
+                    onClick = {
+                        tap()
+                        vm.goToStep(if (s.report != null) WizardStep.REPORT else if (s.scan != null) WizardStep.APPLY else WizardStep.CONNECT)
+                    }
+                )
+                CardDivider()
+                ChevronRow(
+                    title = "App settings",
+                    subtitle = "Haptics, screen wake, phone key",
+                    onClick = {
+                        tap()
+                        vm.openSettings()
+                    }
                 )
             }
         }
@@ -171,34 +542,133 @@ private fun StepTabs(current: WizardStep, onClick: (WizardStep) -> Unit) {
 }
 
 @Composable
-private fun ConnectScreen(s: UiState, vm: MainViewModel) {
+private fun SettingsScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
+    val context = LocalContext.current
+
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Connection Mode", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Text(
+                text = "App settings",
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Medium,
+                color = Palette.TextPrimary,
+                letterSpacing = (-0.5).sp,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+
+        item {
+            GroupedCard {
+                ToggleRow(
+                    title = "Haptics",
+                    subtitle = "Small taps when something finishes or needs you.",
+                    checked = s.hapticsEnabled,
+                    onCheckedChange = {
+                        tap()
+                        vm.setHapticsEnabled(it)
+                    }
+                )
+                CardDivider()
+                ToggleRow(
+                    title = "Keep screen on",
+                    subtitle = "Stops the screen from sleeping while scanning or applying.",
+                    checked = s.keepScreenOn,
+                    onCheckedChange = {
+                        tap()
+                        vm.setKeepScreenOn(it)
+                    }
+                )
+            }
+        }
+
+        item { SectionLabel("About") }
+
+        item {
+            GroupedCard {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Text("Version 1.0.0", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
+                }
+                CardDivider()
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Bundled database", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
+                    MonoWell("uad_lists.json · Universal Android Debloater NG")
+                }
+                CardDivider()
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Phone key", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.TextPrimary)
+                    Text(
+                        "Stored inside app-private storage as an RSA-2048 ADB key pair.",
+                        fontSize = 12.sp,
+                        color = Palette.TextSecondary,
+                        lineHeight = 17.sp
+                    )
+                    MonoWell(s.certFingerprint.ifBlank { "Generating key fingerprint..." })
+                }
+                CardDivider()
+                ChevronRow(
+                    title = "Source repository",
+                    subtitle = "github.com/Piyushjaiswal0/clean-my-phone",
+                    onClick = {
+                        tap()
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Piyushjaiswal0/clean-my-phone"))
+                            context.startActivity(intent)
+                        }
+                    }
+                )
+                CardDivider()
+                ChevronRow(
+                    title = "Licences",
+                    onClick = {
+                        tap()
+                        vm.setShowLicencesDialog(true)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
+    LazyColumn(
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            GroupedCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Connection mode", fontWeight = FontWeight.Medium, fontSize = 15.sp, color = Palette.TextPrimary)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = s.mode == ConnectionMode.THIS_PHONE,
-                            onClick = { vm.setMode(ConnectionMode.THIS_PHONE) },
-                            label = { Text("This Phone (Wireless)") }
+                            onClick = { tap(); vm.setMode(ConnectionMode.THIS_PHONE) },
+                            label = { Text("This phone", fontSize = 12.sp) }
                         )
                         FilterChip(
                             selected = s.mode == ConnectionMode.ANOTHER_PHONE,
-                            onClick = { vm.setMode(ConnectionMode.ANOTHER_PHONE) },
-                            label = { Text("Another Phone (Wi-Fi)") }
+                            onClick = { tap(); vm.setMode(ConnectionMode.ANOTHER_PHONE) },
+                            label = { Text("Another phone", fontSize = 12.sp) }
                         )
                     }
                     Text(
                         if (s.mode == ConnectionMode.THIS_PHONE)
-                            "Android 11+: Developer options → Wireless debugging → Pair device with pairing code (use split-screen so the code stays visible)."
+                            "Android 11+: Developer options → Wireless debugging → Pair device with pairing code (use split-screen)."
                         else
-                            "Both phones on same Wi-Fi. On target phone enable Wireless debugging (TLS pairing) or TCP/IP port 5555.",
+                            "Keep both phones on the same Wi-Fi. Enable Wireless debugging on the target phone.",
                         fontSize = 12.sp,
-                        color = Muted
+                        color = Palette.TextSecondary,
+                        lineHeight = 17.sp
                     )
                 }
             }
@@ -206,47 +676,64 @@ private fun ConnectScreen(s: UiState, vm: MainViewModel) {
 
         if (s.mode == ConnectionMode.THIS_PHONE) {
             item {
-                Button(
-                    onClick = vm::autoConnectLocal,
+                PrimaryPillButton(
+                    text = "Auto-connect (already paired)",
+                    onClick = { tap(); vm.autoConnectLocal() },
                     enabled = !s.busy,
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Auto-Connect (Already Paired)")
-                }
+                )
             }
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = vm::startDiscovery, modifier = Modifier.weight(1f)) {
-                    Text("Discover Wi-Fi ADB")
-                }
-                OutlinedButton(onClick = vm::stopDiscovery, modifier = Modifier.weight(1f)) {
-                    Text("Stop Scan")
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinePillButton(
+                    text = "Discover Wi-Fi ADB",
+                    onClick = { tap(); vm.startDiscovery() },
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinePillButton(
+                    text = "Stop scan",
+                    onClick = { tap(); vm.stopDiscovery() },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
         if (s.discovered.isNotEmpty()) {
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Discovered Endpoints", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        s.discovered.forEach { ep ->
-                            val kind = if (ep.serviceType.contains("pairing")) "PAIR" else "CONNECT"
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { vm.pickEndpoint(ep) }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("[$kind]", color = if (kind == "PAIR") Warn else Accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                                Spacer(Modifier.width(8.dp))
-                                Text("${ep.host}:${ep.port}", fontSize = 13.sp, fontFamily = FontFamily.Monospace)
-                                Spacer(Modifier.weight(1f))
-                                Text(ep.name.take(18), fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                GroupedCard {
+                    s.discovered.forEachIndexed { idx, ep ->
+                        if (idx > 0) CardDivider()
+                        val isPair = ep.serviceType.contains("pairing")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clickable { tap(); vm.pickEndpoint(ep) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SubtleBadge(
+                                text = if (isPair) "Pair" else "Connect",
+                                fg = if (isPair) Palette.Warn else Palette.Good,
+                                bg = if (isPair) Palette.WarnBg else Palette.GoodBg
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "${ep.host}:${ep.port}",
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Palette.TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                ep.name.take(16),
+                                fontSize = 11.sp,
+                                color = Palette.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -255,69 +742,98 @@ private fun ConnectScreen(s: UiState, vm: MainViewModel) {
 
         if (!s.showPairing) {
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
+                GroupedCard {
                     Row(
-                        modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                        modifier = Modifier.padding(16.dp).fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(Palette.Good, CircleShape)
+                        )
+                        Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Already paired", color = Accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            Text("Saved: ${s.host.ifBlank { "tap Discover Wi-Fi ADB" }}", fontSize = 11.sp, color = Muted)
+                            Text("Already paired", color = Palette.TextPrimary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                            Text("Saved: ${s.host.ifBlank { "tap Discover Wi-Fi ADB" }}", fontSize = 12.sp, color = Palette.TextSecondary)
                         }
-                        TextButton(onClick = vm::toggleShowPairing) {
-                            Text("Pair new / re-pair")
+                        TextButton(onClick = { tap(); vm.toggleShowPairing() }) {
+                            Text("Re-pair", color = Palette.TextPrimary, fontSize = 12.sp)
                         }
                     }
                 }
             }
         } else {
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("1. Wireless Debugging Pairing (first time)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    OutlinedTextField(
-                        value = s.host, onValueChange = vm::updateHost,
-                        label = { Text("IP Address") }, singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                GroupedCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("1. Pair device (first time)", fontWeight = FontWeight.Medium, fontSize = 15.sp, color = Palette.TextPrimary)
                         OutlinedTextField(
-                            value = s.pairPort, onValueChange = vm::updatePairPort,
-                            label = { Text("Pairing Port") }, singleLine = true, modifier = Modifier.weight(1f)
+                            value = s.host,
+                            onValueChange = vm::updateHost,
+                            label = { Text("IP address") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
-                            value = s.pairCode, onValueChange = vm::updatePairCode,
-                            label = { Text("6-Digit Code") }, singleLine = true, modifier = Modifier.weight(1f)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = s.pairPort,
+                                onValueChange = vm::updatePairPort,
+                                label = { Text("Pairing port") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = s.pairCode,
+                                onValueChange = vm::updatePairCode,
+                                label = { Text("6-digit code") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        PrimaryPillButton(
+                            text = "Pair device",
+                            onClick = { tap(); vm.pairAndOptionallyConnect() },
+                            enabled = !s.busy,
+                            tonal = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    Button(
-                        onClick = vm::pairAndOptionallyConnect,
-                        enabled = !s.busy,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Pair Device") }
                 }
             }
         }
-        }
 
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Connect (Wireless Port or 5555)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            GroupedCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (s.showPairing) "2. Connect" else "Connect",
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                        color = Palette.TextPrimary
+                    )
                     if (!s.showPairing) {
                         OutlinedTextField(
-                            value = s.host, onValueChange = vm::updateHost,
-                            label = { Text("IP Address") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                            value = s.host,
+                            onValueChange = vm::updateHost,
+                            label = { Text("IP address") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                     OutlinedTextField(
-                        value = s.connectPort, onValueChange = vm::updateConnectPort,
-                        label = { Text("Connect Port (blank = 5555)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                        value = s.connectPort,
+                        onValueChange = vm::updateConnectPort,
+                        label = { Text("Connect port (blank = 5555)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Button(
-                        onClick = vm::connectDirect,
+                    PrimaryPillButton(
+                        text = "Connect and scan",
+                        onClick = { tap(); vm.connectDirect() },
                         enabled = !s.busy,
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Connect & Scan") }
+                    )
                 }
             }
         }
@@ -325,84 +841,92 @@ private fun ConnectScreen(s: UiState, vm: MainViewModel) {
 }
 
 @Composable
-private fun ScanScreen(s: UiState, vm: MainViewModel) {
+private fun ScanScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     val doneCount = s.scanSteps.count { it.state == ScanStepState.DONE }
     val totalCount = s.scanSteps.size.coerceAtLeast(1)
     val frac = doneCount.toFloat() / totalCount.toFloat()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = CardDark), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            GroupedCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            if (s.busy) "Scanning phone ($doneCount/$totalCount)" else "Phone Scan",
-                            fontWeight = FontWeight.Bold,
+                            if (s.busy) "Scanning ($doneCount/$totalCount)" else "Scan summary",
+                            fontWeight = FontWeight.Medium,
                             fontSize = 16.sp,
+                            color = Palette.TextPrimary,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            "${s.scanElapsedSec}s • est. ~10–15s",
+                            "${s.scanElapsedSec}s · est. 10–15s",
                             fontSize = 11.sp,
-                            color = Muted
+                            fontFamily = FontFamily.Monospace,
+                            color = Palette.TextMuted
                         )
                     }
                     LinearProgressIndicator(
                         progress = { if (doneCount == 0 && s.busy) 0.06f else frac },
-                        modifier = Modifier.fillMaxWidth()
+                        color = Palette.Good,
+                        trackColor = Palette.SurfaceRaised,
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp))
                     )
                     s.device?.let { d ->
-                        Spacer(Modifier.height(2.dp))
-                        Text("${d.fullName} • Android ${d.release} (${d.skinName} ${d.skinVersion})", fontSize = 12.sp, color = Accent)
-                        Text(d.limitsNote, fontSize = 11.sp, color = Warn)
+                        Text("${d.fullName} · Android ${d.release} (${d.skinName} ${d.skinVersion})", fontSize = 12.sp, color = Palette.TextSecondary)
+                        Text(d.limitsNote, fontSize = 11.sp, color = Palette.Warn)
                     }
                 }
             }
         }
 
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = CardDark), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Live Progress", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    s.scanSteps.forEach { st ->
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            modifier = Modifier.fillMaxWidth()
+            GroupedCard {
+                s.scanSteps.forEachIndexed { index, st ->
+                    if (index > 0) CardDivider()
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(20.dp)
                         ) {
                             when (st.state) {
                                 ScanStepState.RUNNING -> CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp).padding(top = 2.dp),
+                                    modifier = Modifier.size(15.dp),
                                     strokeWidth = 2.dp,
-                                    color = Accent
+                                    color = Palette.TextPrimary
                                 )
-                                ScanStepState.DONE -> Text("✓", color = Accent, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.width(16.dp))
-                                ScanStepState.FAILED -> Text("✕", color = Err, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.width(16.dp))
-                                ScanStepState.PENDING -> Text("○", color = Muted, fontSize = 14.sp, modifier = Modifier.width(16.dp))
+                                ScanStepState.DONE -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Good, modifier = Modifier.size(17.dp))
+                                ScanStepState.FAILED -> Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.Danger, modifier = Modifier.size(17.dp))
+                                ScanStepState.PENDING -> Icon(Icons.Rounded.RadioButtonUnchecked, null, tint = Palette.TextMuted, modifier = Modifier.size(16.dp))
                             }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "${st.id}. ${st.title}",
-                                        fontSize = 13.sp,
-                                        color = if (st.state == ScanStepState.PENDING) Muted else Color.White,
-                                        fontWeight = if (st.state == ScanStepState.RUNNING) FontWeight.SemiBold else FontWeight.Normal,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        st.durationMs?.let { "${"%.1f".format(it / 1000.0)}s" } ?: st.estimate,
-                                        fontSize = 11.sp,
-                                        color = if (st.state == ScanStepState.DONE) Accent else Muted,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                }
-                                if (st.detail.isNotBlank()) {
-                                    Text(st.detail, fontSize = 11.sp, color = Muted, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    st.title,
+                                    fontSize = 13.sp,
+                                    color = if (st.state == ScanStepState.PENDING) Palette.TextMuted else Palette.TextPrimary,
+                                    fontWeight = if (st.state == ScanStepState.RUNNING) FontWeight.Medium else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    st.durationMs?.let { "${"%.1f".format(it / 1000.0)}s" } ?: st.estimate,
+                                    fontSize = 11.sp,
+                                    color = if (st.state == ScanStepState.DONE) Palette.Good else Palette.TextMuted,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            if (st.detail.isNotBlank()) {
+                                Text(st.detail, fontSize = 11.sp, color = Palette.TextSecondary, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -412,33 +936,27 @@ private fun ScanScreen(s: UiState, vm: MainViewModel) {
 
         if (s.scanLogs.isNotEmpty()) {
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0D1424)), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("What's happening now", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Muted)
-                        s.scanLogs.takeLast(6).forEach { line ->
-                            Text(
-                                line,
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = if (line.startsWith("✓")) Accent else Color(0xFFCBD5E1)
-                            )
-                        }
-                    }
-                }
+                MonoWell(
+                    text = s.scanLogs.takeLast(6).joinToString("\n"),
+                    maxLines = 8
+                )
             }
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                if (s.busy) {
-                    OutlinedButton(onClick = vm::cancelScan, modifier = Modifier.fillMaxWidth()) {
-                        Text("Cancel Scan")
-                    }
-                } else {
-                    Button(onClick = vm::runScan, enabled = s.isConnected, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (s.scan == null) "Run Full Scan" else "Re-Scan")
-                    }
-                }
+            if (s.busy) {
+                OutlinePillButton(
+                    text = "Cancel scan",
+                    onClick = { tap(); vm.cancelScan() },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                PrimaryPillButton(
+                    text = if (s.scan == null) "Run full scan" else "Re-scan",
+                    enabled = s.isConnected,
+                    onClick = { tap(); vm.runScan() },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -455,11 +973,14 @@ private fun formatRamMb(kb: Long): String {
 }
 
 @Composable
-private fun ReviewScreen(s: UiState, vm: MainViewModel) {
+private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     val scan = s.scan ?: return
     val baseFiltered = s.candidates.filter {
         it.group == s.activeGroup &&
-            (s.searchQuery.isBlank() || it.displayName.contains(s.searchQuery, true) || it.packageName.contains(s.searchQuery, true) || it.description.contains(s.searchQuery, true))
+            (s.searchQuery.isBlank() ||
+                it.displayName.contains(s.searchQuery, true) ||
+                it.packageName.contains(s.searchQuery, true) ||
+                it.description.contains(s.searchQuery, true))
     }
     val filtered = when (s.sortMode) {
         SortMode.DEFAULT -> baseFiltered
@@ -488,12 +1009,12 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel) {
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                "${scan.device.fullName} • ${scan.before.totalPackages} apps • ${scan.protectedPackages.size} protected",
-                fontSize = 12.sp, color = Muted
+                "${scan.device.fullName} · ${scan.before.totalPackages} apps · ${scan.protectedPackages.size} protected",
+                fontSize = 12.sp,
+                color = Palette.TextSecondary
             )
-            Text(scan.glanceCheckedNote, fontSize = 11.sp, color = Accent, maxLines = 2, overflow = TextOverflow.Ellipsis)
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(CandidateGroup.entries) { g ->
@@ -501,10 +1022,8 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel) {
                     val sel = s.candidates.count { it.group == g && it.selected }
                     FilterChip(
                         selected = s.activeGroup == g,
-                        onClick = { vm.setActiveGroup(g) },
-                        label = {
-                            Text("${g.label} ($sel/$count)", fontSize = 11.sp)
-                        }
+                        onClick = { tap(); vm.setActiveGroup(g) },
+                        label = { Text("${g.label} ($sel/$count)", fontSize = 11.sp) }
                     )
                 }
             }
@@ -513,200 +1032,211 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel) {
                 OutlinedTextField(
                     value = s.searchQuery,
                     onValueChange = vm::updateSearch,
-                    placeholder = { Text("Search by app name or package...", fontSize = 12.sp) },
+                    placeholder = { Text("Search name or package", fontSize = 12.sp) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Palette.TextMuted, modifier = Modifier.size(18.dp)) },
                     trailingIcon = {
                         if (s.searchQuery.isNotEmpty()) {
-                            TextButton(onClick = { vm.updateSearch("") }) {
-                                Text("×", color = Muted, fontSize = 16.sp)
+                            IconButton(onClick = { vm.updateSearch("") }) {
+                                Icon(Icons.Rounded.Close, "Clear search", tint = Palette.TextMuted, modifier = Modifier.size(16.dp))
                             }
                         }
                     },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = { vm.setGroupSelection(s.activeGroup, true) }) { Text("All") }
-                TextButton(onClick = { vm.setGroupSelection(s.activeGroup, false) }) { Text("None") }
-            }
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                item { Text("Sort:", fontSize = 11.sp, color = Muted) }
-                items(SortMode.entries) { m ->
-                    FilterChip(
-                        selected = s.sortMode == m,
-                        onClick = { vm.setSortMode(m) },
-                        label = { Text(m.label, fontSize = 11.sp) }
-                    )
+                TextButton(onClick = { tap(); vm.setGroupSelection(s.activeGroup, true) }) {
+                    Text("All", color = Palette.TextPrimary, fontSize = 12.sp)
+                }
+                TextButton(onClick = { tap(); vm.setGroupSelection(s.activeGroup, false) }) {
+                    Text("None", color = Palette.TextMuted, fontSize = 12.sp)
                 }
             }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                item { Text("If refused:", fontSize = 11.sp, color = Muted) }
+                item { Text("Sort:", fontSize = 11.sp, color = Palette.TextMuted) }
+                items(SortMode.entries) { m ->
+                    FilterChip(
+                        selected = s.sortMode == m,
+                        onClick = { tap(); vm.setSortMode(m) },
+                        label = { Text(m.label, fontSize = 11.sp) }
+                    )
+                }
+                item {
+                    Spacer(Modifier.width(4.dp))
+                    Text("If refused:", fontSize = 11.sp, color = Palette.TextMuted)
+                }
                 items(RefusalPolicy.entries) { p ->
                     FilterChip(
                         selected = s.refusalPolicy == p,
-                        onClick = { vm.setRefusalPolicy(p) },
+                        onClick = { tap(); vm.setRefusalPolicy(p) },
                         label = { Text(p.label, fontSize = 11.sp) }
                     )
                 }
             }
         }
 
+        Spacer(Modifier.height(8.dp))
+
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // High storage & RAM expandable card
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF10192C)),
-                    modifier = Modifier.fillMaxWidth().clickable { showTopConsumers = !showTopConsumers }
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                GroupedCard(modifier = Modifier.clickable { tap(); showTopConsumers = !showTopConsumers }) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Rounded.Storage, null, tint = Palette.TextSecondary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                "High Storage & RAM Apps",
+                                "High storage and RAM apps",
                                 fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF38BDF8),
+                                fontWeight = FontWeight.Medium,
+                                color = Palette.TextPrimary,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                if (showTopConsumers) "Hide ▲" else "Show ▼",
-                                fontSize = 11.sp,
-                                color = Muted
+                            Icon(
+                                imageVector = if (showTopConsumers) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (showTopConsumers) "Collapse" else "Expand",
+                                tint = Palette.TextMuted,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         if (showTopConsumers) {
-                            Text("Top by storage (app + data + cache):", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Muted)
+                            Text("Top by storage (app + data + cache)", fontSize = 11.sp, color = Palette.TextMuted)
                             if (topStorage.isEmpty()) {
-                                Text("Per-app storage sizes not reported by this Android version (diskstats).", fontSize = 11.sp, color = Muted)
+                                Text("Per-app storage sizes not reported by this Android version.", fontSize = 11.sp, color = Palette.TextSecondary)
                             } else {
                                 topStorage.forEach { (pkg, bytes) ->
                                     Row(modifier = Modifier.fillMaxWidth()) {
-                                        Text(pkg, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFE2E8F0), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Text(pkg, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         Spacer(Modifier.width(8.dp))
-                                        Text(formatBytesMb(bytes), fontSize = 11.sp, color = Warn, fontWeight = FontWeight.SemiBold)
+                                        Text(formatBytesMb(bytes), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Palette.Warn)
                                     }
                                 }
                             }
                             Spacer(Modifier.height(4.dp))
-                            Text("Top by RAM currently used (PSS):", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Muted)
+                            Text("Top by active RAM (PSS)", fontSize = 11.sp, color = Palette.TextMuted)
                             if (topRam.isEmpty()) {
-                                Text("No per-app RAM entries reported.", fontSize = 11.sp, color = Muted)
+                                Text("No per-app RAM entries reported.", fontSize = 11.sp, color = Palette.TextSecondary)
                             } else {
                                 topRam.forEach { (pkg, kb) ->
                                     Row(modifier = Modifier.fillMaxWidth()) {
-                                        Text(pkg, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFE2E8F0), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Text(pkg, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         Spacer(Modifier.width(8.dp))
-                                        Text(formatRamMb(kb), fontSize = 11.sp, color = Color(0xFF38BDF8), fontWeight = FontWeight.SemiBold)
+                                        Text(formatRamMb(kb), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Palette.Info)
                                     }
                                 }
                             }
                         } else {
-                            val topHint = when {
+                            val hint = when {
                                 topStorage.isNotEmpty() -> "Largest: ${topStorage.first().key.substringAfterLast('.')} (${formatBytesMb(topStorage.first().value)})"
                                 topRam.isNotEmpty() -> "Highest RAM: ${topRam.first().key.substringAfterLast('.')} (${formatRamMb(topRam.first().value)})"
                                 else -> "Tap to inspect top consumers"
                             }
-                            Text("$topHint — tap to view top 8 storage & RAM apps.", fontSize = 11.sp, color = Muted)
+                            Text(hint, fontSize = 11.sp, color = Palette.TextSecondary)
                         }
                     }
                 }
             }
 
             if (filtered.isEmpty()) {
-                item { Text("No items in this category.", color = Muted, fontSize = 13.sp) }
+                item {
+                    Text(
+                        "No items in this category.",
+                        color = Palette.TextMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
             }
+
             items(filtered, key = { it.packageName }) { c ->
                 var expanded by remember(c.packageName) { mutableStateOf(false) }
                 var hasOverflow by remember(c.packageName, c.description) { mutableStateOf(false) }
                 val (recLabel, recColor, recBg) = when (c.group) {
                     CandidateGroup.GROUP_A, CandidateGroup.GROUP_B_RECOMMENDED ->
-                        Triple("Recommended to remove", Accent, Color(0xFF052E16))
+                        Triple("Recommended to remove", Palette.Good, Palette.GoodBg)
                     CandidateGroup.GROUP_B_ADVANCED, CandidateGroup.GROUP_C ->
-                        Triple("Optional — review first", Warn, Color(0xFF3B2F0B))
+                        Triple("Optional — review first", Palette.Warn, Palette.WarnBg)
                     CandidateGroup.GROUP_B_EXPERT ->
-                        Triple("Not recommended", Color(0xFFFCA5A5), Color(0xFF3B1219))
+                        Triple("Not recommended", Palette.Danger, Palette.DangerBg)
                 }
 
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CardDark),
-                    modifier = Modifier.fillMaxWidth().clickable { vm.toggleCandidate(c.packageName) }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Palette.Surface,
+                    border = BorderStroke(1.dp, if (c.selected) Palette.HairlineStrong else Palette.Hairline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { tap(); vm.toggleCandidate(c.packageName) }
                 ) {
-                    Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
-                        Checkbox(checked = c.selected, onCheckedChange = { vm.toggleCandidate(c.packageName) })
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+                        Checkbox(
+                            checked = c.selected,
+                            onCheckedChange = { tap(); vm.toggleCandidate(c.packageName) },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = Palette.ActionBg,
+                                checkmarkColor = Palette.ActionFg,
+                                uncheckedColor = Palette.TextMuted
+                            )
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("${c.id}  ${c.displayName}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                                if (c.isDownloadedType) Text("† ", color = Warn, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(6.dp)) {
-                                    Text(
-                                        c.action.label, fontSize = 10.sp, color = Accent,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
+                                Text(
+                                    "${c.displayName}${if (c.isDownloadedType) " †" else ""}",
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 14.sp,
+                                    color = Palette.TextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SubtleBadge(
+                                    text = c.action.label,
+                                    fg = Palette.TextSecondary,
+                                    bg = Palette.SurfaceRaised
+                                )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Surface(color = recBg, shape = RoundedCornerShape(6.dp)) {
-                                    Text(
-                                        recLabel,
-                                        fontSize = 10.sp,
-                                        color = recColor,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
+                                SubtleBadge(text = recLabel, fg = recColor, bg = recBg)
                                 if (c.sizeBytes > 0L) {
-                                    Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(6.dp)) {
-                                        Text(
-                                            formatBytesMb(c.sizeBytes),
-                                            fontSize = 10.sp,
-                                            color = Warn,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
+                                    SubtleBadge(text = formatBytesMb(c.sizeBytes), fg = Palette.Warn, bg = Palette.WarnBg)
                                 }
                                 if (c.ramKb > 0L) {
-                                    Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(6.dp)) {
-                                        Text(
-                                            "${formatRamMb(c.ramKb)} RAM",
-                                            fontSize = 10.sp,
-                                            color = Color(0xFF38BDF8),
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
+                                    SubtleBadge(text = "${formatRamMb(c.ramKb)} RAM", fg = Palette.Info, bg = Palette.InfoBg)
                                 }
                             }
-                            Text(c.packageName, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Muted)
+                            Text(c.packageName, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Palette.TextMuted)
                             Text(
                                 text = c.description,
                                 fontSize = 12.sp,
-                                color = Color(0xFFE2E8F0),
+                                color = Palette.TextSecondary,
+                                lineHeight = 17.sp,
                                 maxLines = if (expanded) Int.MAX_VALUE else 2,
                                 overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis,
                                 onTextLayout = { layout ->
-                                    if (!expanded && layout.hasVisualOverflow) {
-                                        hasOverflow = true
-                                    }
+                                    if (!expanded && layout.hasVisualOverflow) hasOverflow = true
                                 }
                             )
                             if (hasOverflow || expanded || c.description.length > 90) {
                                 Text(
                                     text = if (expanded) "Show less" else "Show more",
                                     fontSize = 11.sp,
-                                    color = Color(0xFF38BDF8),
-                                    fontWeight = FontWeight.SemiBold,
+                                    color = Palette.TextPrimary,
+                                    fontWeight = FontWeight.Medium,
                                     modifier = Modifier
-                                        .clickable { expanded = !expanded }
+                                        .clickable { tap(); expanded = !expanded }
                                         .padding(vertical = 2.dp)
                                 )
                             }
                             Text(
-                                "${c.source}${if (c.isAlreadyOff) " • already off" else ""}${if (c.isPartnerPreload) " • partner preload" else ""} • Lose: ${c.whatYouLose}",
-                                fontSize = 11.sp, color = Muted
+                                "${c.source}${if (c.isAlreadyOff) " · already off" else ""}${if (c.isPartnerPreload) " · partner preload" else ""} · Lose: ${c.whatYouLose}",
+                                fontSize = 11.sp,
+                                color = Palette.TextMuted
                             )
                             c.warning?.let {
-                                Text("⚠ $it", fontSize = 11.sp, color = Warn)
+                                Text(it, fontSize = 11.sp, color = Palette.Warn)
                             }
                         }
                     }
@@ -714,53 +1244,99 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel) {
             }
         }
 
-        Surface(color = CardDark, modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("$totalSelected selected", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Button(onClick = vm::applySelected, enabled = !s.busy && totalSelected > 0) {
-                    Text("Approve & Apply")
-                }
+        Surface(
+            color = Palette.Surface,
+            border = BorderStroke(1.dp, Palette.Hairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "$totalSelected selected",
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp,
+                    color = Palette.TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                PrimaryPillButton(
+                    text = "Approve and apply",
+                    onClick = { tap(); vm.applySelected() },
+                    enabled = !s.busy && totalSelected > 0
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ApplyScreen(s: UiState, vm: MainViewModel) {
+private fun ApplyScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     val failedWithFallback = s.logs.count { !it.success && it.fallbackAction != null }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         if (s.progressTotal > 0) {
-            LinearProgressIndicator(
-                progress = { (s.progressCurrent.toFloat() / s.progressTotal.toFloat()).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text("${s.progressCurrent} / ${s.progressTotal}", fontSize = 12.sp, color = Muted)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LinearProgressIndicator(
+                    progress = { (s.progressCurrent.toFloat() / s.progressTotal.toFloat()).coerceIn(0f, 1f) },
+                    color = Palette.Good,
+                    trackColor = Palette.SurfaceRaised,
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp))
+                )
+                Text(
+                    "${s.progressCurrent} / ${s.progressTotal} · ${s.status}",
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = Palette.TextSecondary
+                )
+            }
         }
 
         if (s.dependencyKept.isNotEmpty()) {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B))) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Text("Held back for dependency safety (${s.dependencyKept.size})", color = Warn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            GroupedCard {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Held back for safety (${s.dependencyKept.size})",
+                        color = Palette.Warn,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                     s.dependencyKept.take(5).forEach { (c, why) ->
-                        Text("• ${c.displayName}: $why", fontSize = 11.sp, color = Muted)
+                        Text("${c.displayName}: $why", fontSize = 11.sp, color = Palette.TextSecondary)
                     }
                 }
             }
         }
 
-        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(s.logs) { e ->
-                Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
-                    Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (e.success) "✓" else "✕", color = if (e.success) Accent else Err, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Palette.Surface,
+                    border = BorderStroke(1.dp, Palette.Hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (e.success) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = if (e.success) Palette.Good else Palette.Danger,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                "${e.displayName} [${e.action.label}${if (e.fallbackApplied) " fallback" else ""}]",
-                                fontSize = 13.sp, fontWeight = FontWeight.Medium
+                                "${e.displayName} · ${e.action.label}${if (e.fallbackApplied) " (fallback)" else ""}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Palette.TextPrimary
                             )
-                            Text(e.message, fontSize = 11.sp, color = Muted)
+                            Text(e.message, fontSize = 11.sp, color = Palette.TextSecondary)
                         }
                     }
                 }
@@ -769,46 +1345,63 @@ private fun ApplyScreen(s: UiState, vm: MainViewModel) {
 
         if (!s.busy && s.logs.isNotEmpty()) {
             if (failedWithFallback > 0) {
-                OutlinedButton(onClick = vm::applyFallbacksForFailed, modifier = Modifier.fillMaxWidth()) {
-                    Text("Apply Fallback to $failedWithFallback Refused Item(s)")
-                }
+                OutlinePillButton(
+                    text = "Apply fallback to $failedWithFallback refused",
+                    onClick = { tap(); vm.applyFallbacksForFailed() },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = vm::rebootDevice, modifier = Modifier.weight(1f)) {
-                    Text("Reboot Phone")
-                }
-                Button(onClick = vm::generateReport, modifier = Modifier.weight(1f)) {
-                    Text("Measure Report")
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinePillButton(
+                    text = "Reboot phone",
+                    onClick = { tap(); vm.rebootDevice() },
+                    modifier = Modifier.weight(1f)
+                )
+                PrimaryPillButton(
+                    text = "Measure report",
+                    onClick = { tap(); vm.generateReport() },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ReportScreen(s: UiState, vm: MainViewModel) {
+private fun ReportScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     val rep = s.report
     if (rep == null) {
-        Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("No report yet. Run Apply then Measure Report.", color = Muted)
-            Button(onClick = vm::generateReport, enabled = s.scan != null) { Text("Measure Report Now") }
+        Column(
+            modifier = Modifier.fillMaxSize().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("No report yet. Apply changes then measure report.", color = Palette.TextSecondary, fontSize = 14.sp)
+            PrimaryPillButton(
+                text = "Measure report now",
+                onClick = { tap(); vm.generateReport() },
+                enabled = s.scan != null,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
         return
     }
 
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(rep.device.fullName, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text("Android ${rep.device.release} • ${rep.device.skinName} ${rep.device.skinVersion}", color = Muted, fontSize = 12.sp)
-                    HorizontalDivider(color = Color(0xFF334155))
+            GroupedCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(rep.device.fullName, fontWeight = FontWeight.Medium, fontSize = 17.sp, color = Palette.TextPrimary)
+                    Text("Android ${rep.device.release} · ${rep.device.skinName} ${rep.device.skinVersion}", color = Palette.TextSecondary, fontSize = 12.sp)
+                    HorizontalDivider(color = Palette.Hairline)
                     MetricRow("Apps installed", "${rep.before.totalPackages}", "${rep.after.totalPackages}", "${rep.after.totalPackages - rep.before.totalPackages}")
                     MetricRow("System apps", "${rep.before.systemPackages}", "${rep.after.systemPackages}", "${rep.after.systemPackages - rep.before.systemPackages}")
                     MetricRow("Downloaded apps", "${rep.before.downloadedPackages}", "${rep.after.downloadedPackages}", "${rep.after.downloadedPackages - rep.before.downloadedPackages}")
                     MetricRow("Disabled apps", "${rep.before.disabledPackages}", "${rep.after.disabledPackages}", "${rep.after.disabledPackages - rep.before.disabledPackages}")
                     MetricRow("Storage used", rep.before.dataUsedMb?.let { "${it}M" } ?: "n/a", rep.after.dataUsedMb?.let { "${it}M" } ?: "n/a", "—")
-                    MetricRow("Storage free", rep.before.dataFreeMb?.let { "${it}M" } ?: "n/a", rep.after.dataFreeMb?.let { "${it}M" } ?: "n/a", "—")
+                    MetricRow("Storage free", rep.before.dataFreeMb?.let { "${it}M" } ?: "n/a", rep.after.dataFreeMb?.let { "${it}M" } ?: "—")
                     MetricRow("Removed PSS RAM", "%.1fM".format(rep.removedPssMb), "0M", "-%.1fM".format(rep.removedPssMb))
                     MetricRow("Used RAM", rep.before.usedRamMb?.let { "${it}M" } ?: "n/a", rep.after.usedRamMb?.let { "${it}M" } ?: "n/a", "—")
                 }
@@ -817,30 +1410,32 @@ private fun ReportScreen(s: UiState, vm: MainViewModel) {
 
         if (rep.reEnabledAfterBoot.isNotEmpty()) {
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF3B2F0B))) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text("Re-enabled by OS after boot:", color = Warn, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        rep.reEnabledAfterBoot.forEach { Text("• $it", fontSize = 12.sp) }
+                GroupedCard {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Re-enabled by OS after boot", color = Palette.Warn, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                        rep.reEnabledAfterBoot.forEach { Text(it, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = Palette.TextSecondary) }
                     }
                 }
             }
         }
 
+        item { SectionLabel("Exports") }
+
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Export Undo & Logs", fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { vm.shareExport("rollback.sh") }, modifier = Modifier.weight(1f)) { Text("rollback.sh") }
-                        OutlinedButton(onClick = { vm.shareExport("rollback.bat") }, modifier = Modifier.weight(1f)) { Text("rollback.bat") }
+            GroupedCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinePillButton(text = "rollback.sh", onClick = { tap(); vm.shareExport("rollback.sh") }, modifier = Modifier.weight(1f))
+                        OutlinePillButton(text = "rollback.bat", onClick = { tap(); vm.shareExport("rollback.bat") }, modifier = Modifier.weight(1f))
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { vm.shareExport("removal_log.csv") }, modifier = Modifier.weight(1f)) { Text("log.csv") }
-                        OutlinedButton(onClick = { vm.shareExport("report.md") }, modifier = Modifier.weight(1f)) { Text("report.md") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinePillButton(text = "removal_log.csv", onClick = { tap(); vm.shareExport("removal_log.csv") }, modifier = Modifier.weight(1f))
+                        OutlinePillButton(text = "report.md", onClick = { tap(); vm.shareExport("report.md") }, modifier = Modifier.weight(1f))
                     }
                     Text(
-                        "Last step: turn off Wireless debugging, USB debugging, and Developer options when done.",
-                        fontSize = 12.sp, color = Accent
+                        "When finished, turn off Wireless debugging, USB debugging, and Developer options.",
+                        fontSize = 12.sp,
+                        color = Palette.Good
                     )
                 }
             }
@@ -849,36 +1444,31 @@ private fun ReportScreen(s: UiState, vm: MainViewModel) {
 }
 
 @Composable
-private fun RevertScreen(s: UiState, vm: MainViewModel) {
+private fun RevertScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = CardDark), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Revert Changes", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                GroupedCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            if (s.isConnected) "Undo saved actions right over ADB (newest first)."
-                            else "Connect to the phone on the Connect tab first to run revert commands.",
-                            fontSize = 12.sp,
-                            color = if (s.isConnected) Muted else Warn
+                            if (s.isConnected) "Undo saved actions over ADB, newest first."
+                            else "Connect to your phone first to run revert commands.",
+                            fontSize = 13.sp,
+                            color = if (s.isConnected) Palette.TextSecondary else Palette.Warn
                         )
                         Text(
-                            "Note: downloaded-type (†) apps cannot be restored by ADB — reinstall them from Google Play.",
-                            fontSize = 11.sp,
-                            color = Muted
+                            "Downloaded-type (†) apps cannot be restored by ADB — reinstall them from Google Play.",
+                            fontSize = 12.sp,
+                            color = Palette.TextMuted
                         )
                         if (s.revertHistory.isNotEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinedButton(onClick = { vm.shareExport("rollback.sh") }, modifier = Modifier.weight(1f)) {
-                                    Text("rollback.sh")
-                                }
-                                OutlinedButton(onClick = { vm.shareExport("rollback.bat") }, modifier = Modifier.weight(1f)) {
-                                    Text("rollback.bat")
-                                }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinePillButton(text = "rollback.sh", onClick = { tap(); vm.shareExport("rollback.sh") }, modifier = Modifier.weight(1f))
+                                OutlinePillButton(text = "rollback.bat", onClick = { tap(); vm.shareExport("rollback.bat") }, modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -887,50 +1477,51 @@ private fun RevertScreen(s: UiState, vm: MainViewModel) {
 
             if (s.revertLogs.isNotEmpty()) {
                 item {
-                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0D1424)), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Recent revert results", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Muted)
-                            s.revertLogs.take(6).forEach { line ->
-                                Text(
-                                    line,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = if (line.startsWith("✓")) Accent else Color(0xFFFCA5A5)
-                                )
-                            }
-                        }
-                    }
+                    MonoWell(
+                        text = s.revertLogs.take(6).joinToString("\n"),
+                        maxLines = 8
+                    )
                 }
             }
 
             if (s.revertHistory.isEmpty()) {
                 item {
                     Text(
-                        "No saved reversible changes yet. Changes applied in this version are automatically saved here.",
+                        "No saved reversible changes yet.",
                         fontSize = 13.sp,
-                        color = Muted
+                        color = Palette.TextMuted,
+                        modifier = Modifier.padding(top = 8.dp)
                     )
                 }
             } else {
                 items(s.revertHistory, key = { it.id }) { rec ->
-                    Card(colors = CardDefaults.cardColors(containerColor = CardDark), modifier = Modifier.fillMaxWidth()) {
-                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${rec.displayName} [${rec.actionLabel}]", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(rec.packageName, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Muted)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Palette.Surface,
+                        border = BorderStroke(1.dp, Palette.Hairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    "${rec.timestamp}${if (rec.deviceLabel.isNotBlank()) " • ${rec.deviceLabel}" else ""}",
+                                    "${rec.displayName} · ${rec.actionLabel}",
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 14.sp,
+                                    color = Palette.TextPrimary
+                                )
+                                Text(rec.packageName, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Palette.TextMuted)
+                                Text(
+                                    "${rec.timestamp}${if (rec.deviceLabel.isNotBlank()) " · ${rec.deviceLabel}" else ""}",
                                     fontSize = 11.sp,
-                                    color = Muted
+                                    color = Palette.TextSecondary
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            OutlinedButton(
-                                onClick = { vm.revertOne(rec) },
+                            Spacer(Modifier.width(10.dp))
+                            OutlinePillButton(
+                                text = "Revert",
+                                onClick = { tap(); vm.revertOne(rec) },
                                 enabled = !s.busy && s.isConnected
-                            ) {
-                                Text("Revert", fontSize = 12.sp)
-                            }
+                            )
                         }
                     }
                 }
@@ -938,15 +1529,27 @@ private fun RevertScreen(s: UiState, vm: MainViewModel) {
         }
 
         if (s.revertHistory.isNotEmpty()) {
-            Surface(color = CardDark, modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${s.revertHistory.size} saved", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Button(
-                        onClick = vm::revertAll,
+            Surface(
+                color = Palette.Surface,
+                border = BorderStroke(1.dp, Palette.Hairline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${s.revertHistory.size} saved",
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.sp,
+                        color = Palette.TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PrimaryPillButton(
+                        text = "Revert all",
+                        onClick = { tap(); vm.revertAll() },
                         enabled = !s.busy && s.isConnected
-                    ) {
-                        Text("Revert All")
-                    }
+                    )
                 }
             }
         }
@@ -955,10 +1558,10 @@ private fun RevertScreen(s: UiState, vm: MainViewModel) {
 
 @Composable
 private fun MetricRow(label: String, before: String, after: String, delta: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Text(label, fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1.6f))
-        Text(before, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
-        Text(after, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
-        Text(delta, fontSize = 12.sp, color = Accent, modifier = Modifier.weight(0.7f))
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(label, fontSize = 12.sp, color = Palette.TextSecondary, modifier = Modifier.weight(1.6f))
+        Text(before, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = Palette.TextPrimary, modifier = Modifier.weight(0.8f))
+        Text(after, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = Palette.TextPrimary, modifier = Modifier.weight(0.8f))
+        Text(delta, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = Palette.Good, modifier = Modifier.weight(0.7f))
     }
 }

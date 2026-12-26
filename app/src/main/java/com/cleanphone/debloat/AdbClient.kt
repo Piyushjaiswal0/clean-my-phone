@@ -118,6 +118,17 @@ class AdbClient(private val context: Context) {
     val isConnected: Boolean
         get() = try { manager.isConnected } catch (_: Exception) { false }
 
+    fun getCertFingerprint(): String {
+        return try {
+            val certFile = File(context.filesDir, "adb_cert.der")
+            val bytes = if (certFile.exists()) certFile.readBytes() else manager.certificate.encoded
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            digest.joinToString(":") { "%02X".format(it) }
+        } catch (_: Exception) {
+            "Generated on first connect"
+        }
+    }
+
     fun rememberEndpoint(host: String, port: Int, isLocalAuto: Boolean = false) {
         lastHost = host.trim()
         lastPort = port

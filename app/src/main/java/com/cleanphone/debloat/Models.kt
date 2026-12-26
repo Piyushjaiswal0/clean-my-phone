@@ -6,12 +6,14 @@ enum class ConnectionMode {
 }
 
 enum class WizardStep {
+    HOME,
     CONNECT,
     SCAN,
     REVIEW,
     APPLY,
     REPORT,
-    REVERT
+    REVERT,
+    SETTINGS
 }
 
 enum class ScanStepState {
