@@ -1401,7 +1401,7 @@ private fun ReportScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                     MetricRow("Downloaded apps", "${rep.before.downloadedPackages}", "${rep.after.downloadedPackages}", "${rep.after.downloadedPackages - rep.before.downloadedPackages}")
                     MetricRow("Disabled apps", "${rep.before.disabledPackages}", "${rep.after.disabledPackages}", "${rep.after.disabledPackages - rep.before.disabledPackages}")
                     MetricRow("Storage used", rep.before.dataUsedMb?.let { "${it}M" } ?: "n/a", rep.after.dataUsedMb?.let { "${it}M" } ?: "n/a", "—")
-                    MetricRow("Storage free", rep.before.dataFreeMb?.let { "${it}M" } ?: "n/a", rep.after.dataFreeMb?.let { "${it}M" } ?: "—")
+                    MetricRow("Storage free", rep.before.dataFreeMb?.let { "${it}M" } ?: "n/a", rep.after.dataFreeMb?.let { "${it}M" } ?: "n/a", "—")
                     MetricRow("Removed PSS RAM", "%.1fM".format(rep.removedPssMb), "0M", "-%.1fM".format(rep.removedPssMb))
                     MetricRow("Used RAM", rep.before.usedRamMb?.let { "${it}M" } ?: "n/a", rep.after.usedRamMb?.let { "${it}M" } ?: "n/a", "—")
                 }

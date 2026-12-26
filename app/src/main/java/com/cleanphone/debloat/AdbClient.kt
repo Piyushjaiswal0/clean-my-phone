@@ -43,6 +43,7 @@ class CleanPhoneAdbManager private constructor(
     override fun getPrivateKey(): PrivateKey = privKey
     override fun getCertificate(): Certificate = cert
     override fun getDeviceName(): String = "CleanPhone"
+    fun certEncoded(): ByteArray = cert.encoded
 
     companion object {
         private const val KEY_FILE = "adb_priv.pk8"
@@ -121,7 +122,7 @@ class AdbClient(private val context: Context) {
     fun getCertFingerprint(): String {
         return try {
             val certFile = File(context.filesDir, "adb_cert.der")
-            val bytes = if (certFile.exists()) certFile.readBytes() else manager.certificate.encoded
+            val bytes = if (certFile.exists()) certFile.readBytes() else manager.certEncoded()
             val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
             digest.joinToString(":") { "%02X".format(it) }
         } catch (_: Exception) {
