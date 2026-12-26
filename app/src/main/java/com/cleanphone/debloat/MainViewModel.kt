@@ -2,6 +2,7 @@ package com.cleanphone.debloat
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,7 +13,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 private fun defaultScanSteps(): List<ScanStep> = listOf(
     ScanStep(1, "Identify phone model, Android & skin", "~1s"),
@@ -60,7 +65,10 @@ data class UiState(
     val keepScreenOn: Boolean = true,
     val certFingerprint: String = "",
     val showLicencesDialog: Boolean = false,
-    val lastCheckedLabel: String = ""
+    val lastCheckedLabel: String = "",
+    val savedDevices: List<SavedDevice> = emptyList(),
+    val activeDeviceId: String? = null,
+    val showLeftoversWaitingSheet: Boolean = false
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -110,11 +118,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(step = WizardStep.PROBLEM_REPORT, error = null) }
     }
 
+    fun completeLanding(goToConnect: Boolean) {
+        prefs.edit().putBoolean("onboarding_done", true).apply()
+        adb.stopDiscovery()
+        _ui.update {
+            it.copy(
+                step = if (goToConnect) WizardStep.CONNECT else WizardStep.HOME,
+                error = null
+            )
+        }
+    }
+
+    fun openLeftoversCheck() {
+        val s = _ui.value
+        if (s.isConnected) {
+            goToStep(WizardStep.SCAN)
+            runScan()
+        } else {
+            _ui.update { it.copy(showLeftoversWaitingSheet = true, error = null) }
+            startDiscovery()
+        }
+    }
+
+    fun dismissLeftoversWaitingSheet() {
+        adb.stopDiscovery()
+        _ui.update { it.copy(showLeftoversWaitingSheet = false) }
+    }
+
     fun navigateBack() {
         val cur = _ui.value.step
         val target = when (cur) {
             WizardStep.PROBLEM_REPORT -> WizardStep.SETTINGS
             WizardStep.SETTINGS -> _ui.value.previousStep
+            WizardStep.LANDING -> WizardStep.LANDING
             WizardStep.HOME -> WizardStep.HOME
             else -> WizardStep.HOME
         }
@@ -242,7 +278,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             prefs.edit().clear().apply()
             _ui.value = UiState(
-                step = WizardStep.HOME,
+                step = WizardStep.LANDING,
                 certFingerprint = newFp,
                 status = "All saved app data deleted."
             )
@@ -291,6 +327,122 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun loadSavedDevices(): List<SavedDevice> {
+        val raw = prefs.getString("saved_devices_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val mode = runCatching {
+                        ConnectionMode.valueOf(o.optString("mode", ConnectionMode.THIS_PHONE.name))
+                    }.getOrDefault(ConnectionMode.THIS_PHONE)
+                    add(
+                        SavedDevice(
+                            id = o.optString("id"),
+                            name = o.optString("name", "Android phone"),
+                            model = o.optString("model", ""),
+                            host = o.optString("host", "127.0.0.1"),
+                            connectPort = o.optString("connectPort", ""),
+                            mode = mode,
+                            androidLabel = o.optString("androidLabel", ""),
+                            lastChecked = o.optString("lastChecked", ""),
+                            switchedOffCount = o.optInt("switchedOffCount", 0)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistSavedDevices(list: List<SavedDevice>) {
+        val arr = JSONArray()
+        list.forEach { d ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", d.id)
+                    put("name", d.name)
+                    put("model", d.model)
+                    put("host", d.host)
+                    put("connectPort", d.connectPort)
+                    put("mode", d.mode.name)
+                    put("androidLabel", d.androidLabel)
+                    put("lastChecked", d.lastChecked)
+                    put("switchedOffCount", d.switchedOffCount)
+                }
+            )
+        }
+        prefs.edit().putString("saved_devices_json", arr.toString()).apply()
+    }
+
+    private fun upsertSavedDevice(
+        host: String,
+        connectPort: String,
+        mode: ConnectionMode,
+        device: DeviceInfo? = null,
+        checkedDate: String? = null
+    ) {
+        val h = host.trim().ifBlank { return }
+        val id = "${mode.name}:$h"
+        val cur = _ui.value
+        val existing = cur.savedDevices.firstOrNull { it.id == id }
+        val name = device?.fullName?.takeIf { it.isNotBlank() }
+            ?: existing?.name
+            ?: if (mode == ConnectionMode.THIS_PHONE) "This phone" else "Phone ($h)"
+        val androidLabel = if (device != null) {
+            "Android ${device.release}${if (device.skinName.isNotBlank()) " · ${device.skinName}" else ""}"
+        } else {
+            existing?.androidLabel ?: ""
+        }
+        val entry = SavedDevice(
+            id = id,
+            name = name,
+            model = device?.model ?: existing?.model ?: "",
+            host = h,
+            connectPort = connectPort.ifBlank { existing?.connectPort ?: "" },
+            mode = mode,
+            androidLabel = androidLabel,
+            lastChecked = checkedDate ?: existing?.lastChecked ?: "",
+            switchedOffCount = cur.revertHistory.size
+        )
+        val updated = listOf(entry) + cur.savedDevices.filterNot { it.id == id }
+        persistSavedDevices(updated)
+        prefs.edit()
+            .putString("active_device_id", entry.id)
+            .putBoolean("onboarding_done", true)
+            .apply()
+        _ui.update { it.copy(savedDevices = updated, activeDeviceId = entry.id) }
+    }
+
+    fun selectSavedDevice(dev: SavedDevice) {
+        prefs.edit()
+            .putString("last_host", dev.host)
+            .putString("last_connect_port", dev.connectPort)
+            .putString("last_mode", dev.mode.name)
+            .putString("active_device_id", dev.id)
+            .apply()
+        _ui.update {
+            it.copy(
+                activeDeviceId = dev.id,
+                host = dev.host,
+                connectPort = dev.connectPort,
+                mode = dev.mode,
+                showPairing = !it.pairedHosts.contains(dev.host),
+                lastCheckedLabel = dev.lastChecked,
+                step = WizardStep.CONNECT,
+                error = null
+            )
+        }
+    }
+
+    fun removeSavedDevice(id: String) {
+        val updated = _ui.value.savedDevices.filterNot { it.id == id }
+        persistSavedDevices(updated)
+        val newActive = if (_ui.value.activeDeviceId == id) updated.firstOrNull()?.id else _ui.value.activeDeviceId
+        prefs.edit().putString("active_device_id", newActive ?: "").apply()
+        _ui.update { it.copy(savedDevices = updated, activeDeviceId = newActive) }
+    }
+
     private fun loadInitialState(): UiState {
         val paired = prefs.getStringSet("paired_hosts", emptySet())?.toSet() ?: emptySet()
         val lastHost = prefs.getString("last_host", "127.0.0.1") ?: "127.0.0.1"
@@ -302,7 +454,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val haptics = prefs.getBoolean("haptics_enabled", true)
         val keepAwake = prefs.getBoolean("keep_screen_on", true)
         val lastChecked = prefs.getString("last_checked_label", "") ?: ""
+        val saved = loadSavedDevices()
+        val activeId = prefs.getString("active_device_id", null)?.takeIf { id -> saved.any { it.id == id } }
+            ?: saved.firstOrNull()?.id
+        val onboardingDone = prefs.getBoolean("onboarding_done", false) || saved.isNotEmpty() || history.isNotEmpty()
         return UiState(
+            step = if (onboardingDone) WizardStep.HOME else WizardStep.LANDING,
             mode = mode,
             host = lastHost,
             connectPort = lastPort,
@@ -311,7 +468,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             revertHistory = history,
             hapticsEnabled = haptics,
             keepScreenOn = keepAwake,
-            lastCheckedLabel = lastChecked
+            lastCheckedLabel = lastChecked,
+            savedDevices = saved,
+            activeDeviceId = activeId
         )
     }
 
@@ -327,6 +486,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .putString("last_mode", _ui.value.mode.name)
             .apply()
         _ui.update { it.copy(pairedHosts = updated, showPairing = false) }
+        upsertSavedDevice(h, port, _ui.value.mode)
     }
 
     fun toggleShowPairing() = _ui.update { it.copy(showPairing = !it.showPairing) }
@@ -532,6 +692,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 val checkedDate = java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.US).format(java.util.Date())
                 prefs.edit().putString("last_checked_label", checkedDate).apply()
+                upsertSavedDevice(_ui.value.host, _ui.value.connectPort, _ui.value.mode, device = device, checkedDate = checkedDate)
                 _ui.update {
                     it.copy(
                         busy = false,
@@ -829,6 +990,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             app.startActivity(Intent.createChooser(intent, "Share $fileName").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
             _ui.update { it.copy(error = "Could not share $fileName: ${e.message}") }
+        }
+    }
+
+    fun exportRestoreZip(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    var entries = 0
+                    app.contentResolver.openOutputStream(uri)?.use { os ->
+                        ZipOutputStream(os).use { zos ->
+                            val candidates = listOf(
+                                File(app.filesDir, "rollback_history.json") to "rollback_history.json",
+                                File(app.filesDir, "exports/rollback.sh") to "rollback.sh",
+                                File(app.filesDir, "exports/rollback.bat") to "rollback.bat",
+                                File(app.filesDir, "exports/removal_log.csv") to "removal_log.csv"
+                            )
+                            candidates.forEach { (file, entryName) ->
+                                if (file.exists()) {
+                                    zos.putNextEntry(ZipEntry(entryName))
+                                    file.inputStream().use { it.copyTo(zos) }
+                                    zos.closeEntry()
+                                    entries++
+                                }
+                            }
+                            if (entries == 0) {
+                                zos.putNextEntry(ZipEntry("restore_point.txt"))
+                                zos.write("CleanPhone restore point: no actions saved yet.\n".toByteArray())
+                                zos.closeEntry()
+                                entries = 1
+                            }
+                        }
+                    } ?: throw IllegalStateException("Could not open selected destination.")
+                    entries
+                }
+                _ui.update { it.copy(status = "Saved restore point zip ($count file(s)).", error = null) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = "Could not save zip: ${e.message}") }
+            }
         }
     }
 

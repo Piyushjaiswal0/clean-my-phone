@@ -6,8 +6,10 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -88,15 +90,16 @@ private fun CleanPhoneRoot(vm: MainViewModel, s: UiState) {
     }
 
     // Intercept system back button inside sub-screens
-    BackHandler(enabled = s.step != WizardStep.HOME) {
+    BackHandler(enabled = s.step != WizardStep.HOME && s.step != WizardStep.LANDING) {
         tap()
         vm.navigateBack()
     }
 
+    val activeDevice = s.savedDevices.firstOrNull { it.id == s.activeDeviceId } ?: s.savedDevices.firstOrNull()
+    val pillName = s.device?.fullName?.takeIf { it.isNotBlank() } ?: activeDevice?.name ?: "Phone"
     val statusLabel = when {
-        s.isConnected && s.device != null -> "${s.device.fullName} · Connected"
-        s.isConnected -> "Phone · Connected"
-        s.pairedHosts.isNotEmpty() -> "Phone · Debugging off"
+        s.isConnected -> "$pillName · Connected"
+        s.pairedHosts.isNotEmpty() || activeDevice != null -> "$pillName · Debugging off"
         else -> "Phone · Offline"
     }
 
@@ -106,8 +109,10 @@ private fun CleanPhoneRoot(vm: MainViewModel, s: UiState) {
             .background(Palette.Background)
             .systemBarsPadding()
     ) {
-        // Top chrome varies cleanly between Home, Settings, and inner tool screens
+        // Top chrome varies cleanly between Landing, Home, Settings, and inner tool screens
         when (s.step) {
+            WizardStep.LANDING -> { /* Full-bleed onboarding layout */ }
+
             WizardStep.HOME -> {
                 Box(
                     modifier = Modifier
@@ -142,7 +147,7 @@ private fun CleanPhoneRoot(vm: MainViewModel, s: UiState) {
                 }
             }
 
-            WizardStep.SETTINGS, WizardStep.PROBLEM_REPORT -> {
+            WizardStep.SETTINGS, WizardStep.PROBLEM_REPORT, WizardStep.REVERT, WizardStep.SWITCHED_OFF -> {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -220,7 +225,7 @@ private fun CleanPhoneRoot(vm: MainViewModel, s: UiState) {
         }
 
         // Inline reconnect notice when dropped in background on action screens
-        if (!s.isConnected && s.step != WizardStep.HOME && s.step != WizardStep.CONNECT && s.step != WizardStep.SETTINGS && s.step != WizardStep.PROBLEM_REPORT) {
+        if (!s.isConnected && s.step != WizardStep.LANDING && s.step != WizardStep.HOME && s.step != WizardStep.CONNECT && s.step != WizardStep.SETTINGS && s.step != WizardStep.PROBLEM_REPORT && s.step != WizardStep.REVERT) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = Palette.WarnBg,
@@ -305,17 +310,23 @@ private fun CleanPhoneRoot(vm: MainViewModel, s: UiState) {
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (s.step) {
+                WizardStep.LANDING -> LandingScreen(s, vm, tap)
                 WizardStep.HOME -> HomeScreen(s, vm, tap)
                 WizardStep.CONNECT -> ConnectScreen(s, vm, tap)
                 WizardStep.SCAN -> ScanScreen(s, vm, tap)
                 WizardStep.REVIEW -> ReviewScreen(s, vm, tap)
                 WizardStep.APPLY -> ApplyScreen(s, vm, tap)
                 WizardStep.REPORT -> ReportScreen(s, vm, tap)
+                WizardStep.SWITCHED_OFF -> SwitchedOffScreen(s, vm, tap)
                 WizardStep.REVERT -> RevertScreen(s, vm, tap)
                 WizardStep.SETTINGS -> SettingsScreen(s, vm, tap)
                 WizardStep.PROBLEM_REPORT -> ProblemReportScreen(s, vm, tap)
             }
         }
+    }
+
+    if (s.showLeftoversWaitingSheet) {
+        LeftoversWaitingSheet(s, vm, tap)
     }
 }
 
@@ -331,26 +342,343 @@ private fun LicenceRow(name: String, detail: String) {
 }
 
 private fun screenTitle(step: WizardStep): String = when (step) {
+    WizardStep.LANDING -> "CleanPhone"
     WizardStep.HOME -> "CleanPhone"
     WizardStep.CONNECT -> "Connect"
     WizardStep.SCAN -> "Phone scan"
     WizardStep.REVIEW -> "Review apps"
     WizardStep.APPLY -> "Applying changes"
     WizardStep.REPORT -> "Report"
+    WizardStep.SWITCHED_OFF -> "Switched off"
     WizardStep.REVERT -> "Restore point"
     WizardStep.SETTINGS -> "App settings"
     WizardStep.PROBLEM_REPORT -> "Report a problem"
 }
 
 @Composable
+private fun LandingScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
+    LaunchedEffect(Unit) {
+        vm.startDiscovery()
+    }
+    DisposableEffect(Unit) {
+        onDispose { vm.stopDiscovery() }
+    }
+
+    val connectCount = s.discovered.count { it.serviceType.contains("connect") }
+    val statusText = when {
+        connectCount > 0 -> "$connectCount phone${if (connectCount == 1) "" else "s"} found on your Wi-Fi"
+        else -> "Looking for phones on your Wi-Fi..."
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "CLEAN YOUR PHONE",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.6.sp,
+                    color = Palette.TextSecondary
+                )
+                IconButton(
+                    onClick = {
+                        tap()
+                        vm.openSettings()
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "App settings",
+                        tint = Palette.TextSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            // Minimal quiet phone preview card (inspired by reference image 1)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Palette.Surface,
+                border = BorderStroke(1.dp, Palette.HairlineStrong),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "GOOD DAY",
+                                fontSize = 10.sp,
+                                letterSpacing = 1.2.sp,
+                                color = Palette.TextMuted
+                            )
+                            Text(
+                                text = "CleanPhone",
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.Light,
+                                color = Palette.TextPrimary,
+                                letterSpacing = (-0.5).sp
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            repeat(3) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 22.dp, height = 12.dp)
+                                        .background(Palette.SurfaceRaised, RoundedCornerShape(50))
+                                        .border(1.dp, Palette.HairlineStrong, RoundedCornerShape(50))
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        listOf("Calls", "Camera", "Maps", "Files").forEachIndexed { i, label ->
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .background(
+                                        if (i == 0) Palette.SurfaceRaised else Palette.Well,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (i == 0) Palette.TextPrimary.copy(alpha = 0.65f) else Palette.Hairline,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (i == 0) FontWeight.Medium else FontWeight.Normal,
+                                    color = if (i == 0) Palette.TextPrimary else Palette.TextMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Your phone,\ntidied up.",
+                    fontSize = 36.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Palette.TextPrimary,
+                    letterSpacing = (-0.8).sp
+                )
+                Text(
+                    text = "Switch off the clutter, remove lock-screen ads, and keep the apps you use. Everything can be put back.",
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
+                    color = Palette.TextSecondary
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Palette.Surface,
+                border = BorderStroke(1.dp, Palette.HairlineStrong),
+                modifier = Modifier.align(Alignment.Start)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (connectCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(Palette.Good, CircleShape)
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 1.6.dp,
+                            color = Palette.TextSecondary
+                        )
+                    }
+                    Text(
+                        text = statusText,
+                        fontSize = 12.sp,
+                        color = Palette.TextSecondary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            PrimaryPillButton(
+                text = "Start",
+                onClick = {
+                    tap()
+                    vm.completeLanding(goToConnect = true)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            TextButton(
+                onClick = {
+                    tap()
+                    vm.completeLanding(goToConnect = false)
+                }
+            ) {
+                Text(
+                    text = "I've set up a phone before",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Palette.TextPrimary
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LeftoversWaitingSheet(s: UiState, vm: MainViewModel, tap: () -> Unit) {
+    var showDetails by remember { mutableStateOf(false) }
+    val activeDevice = s.savedDevices.firstOrNull { it.id == s.activeDeviceId } ?: s.savedDevices.firstOrNull()
+    val name = s.device?.fullName?.takeIf { it.isNotBlank() } ?: activeDevice?.name ?: "Phone"
+    val connectCount = s.discovered.count { it.serviceType.contains("connect") }
+
+    ModalBottomSheet(
+        onDismissRequest = { vm.dismissLeftoversWaitingSheet() },
+        containerColor = Palette.Surface,
+        contentColor = Palette.TextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            StatusPill(label = "$name · Waiting", connected = false, onClick = {})
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Palette.Well,
+                border = BorderStroke(1.dp, Palette.HairlineStrong),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "To change things on the phone, debugging needs to be on for a moment.",
+                        fontSize = 18.sp,
+                        lineHeight = 23.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Palette.TextPrimary
+                    )
+                    Text(
+                        text = "On the phone: Settings > Developer options > Wireless debugging. Turn it on, then connect to check for leftovers after an update.",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = Palette.TextSecondary
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "You won't need to tap Build number again. Developer options stays unlocked.",
+                    fontSize = 12.sp,
+                    color = Palette.TextMuted,
+                    lineHeight = 17.sp
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 4.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 1.6.dp,
+                        color = Palette.TextSecondary
+                    )
+                    Text(
+                        text = if (connectCount > 0) "Found $connectCount active debugging port(s)" else "Waiting for the phone...",
+                        fontSize = 13.sp,
+                        color = Palette.TextSecondary
+                    )
+                }
+            }
+
+            if (showDetails) {
+                MonoWell(
+                    "Target: $name\nHost: ${s.host.ifBlank { "not set" }}\nmDNS connect services: $connectCount",
+                    maxLines = 4
+                )
+            }
+
+            PrimaryPillButton(
+                text = "Connect now",
+                onClick = {
+                    tap()
+                    vm.dismissLeftoversWaitingSheet()
+                    vm.goToStep(WizardStep.CONNECT)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(onClick = { tap(); showDetails = !showDetails }) {
+                    Text(if (showDetails) "Hide details" else "Show details", color = Palette.TextPrimary, fontSize = 13.sp)
+                }
+                TextButton(onClick = { tap(); vm.dismissLeftoversWaitingSheet() }) {
+                    Text("Cancel", color = Palette.TextSecondary, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
-    val deviceTitle = s.device?.fullName ?: if (s.mode == ConnectionMode.THIS_PHONE) "This phone" else "Remote phone"
+    val activeDevice = s.savedDevices.firstOrNull { it.id == s.activeDeviceId } ?: s.savedDevices.firstOrNull()
+    val deviceTitle = s.device?.fullName?.takeIf { it.isNotBlank() }
+        ?: activeDevice?.name
+        ?: if (s.mode == ConnectionMode.THIS_PHONE) "This phone" else "Remote phone"
+    val lastCheck = s.lastCheckedLabel.ifBlank { activeDevice?.lastChecked ?: "" }
     val deviceMeta = when {
-        s.scan != null && s.lastCheckedLabel.isNotBlank() ->
-            "Checked ${s.lastCheckedLabel} · ${s.candidates.size} items"
-        s.lastCheckedLabel.isNotBlank() -> "Checked ${s.lastCheckedLabel}"
-        s.isConnected -> "Ready to scan"
-        s.pairedHosts.isNotEmpty() -> "Paired · enable Wireless debugging to connect"
+        lastCheck.isNotBlank() && s.revertHistory.isNotEmpty() -> "Clean. Checked $lastCheck."
+        lastCheck.isNotBlank() -> "Checked $lastCheck."
+        s.isConnected -> "Connected · ready to scan"
+        s.pairedHosts.isNotEmpty() -> "Debugging off · tap to reconnect"
         else -> "Connect over Wireless debugging or Wi-Fi ADB"
     }
 
@@ -359,17 +687,7 @@ private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        item {
-            Text(
-                text = "CleanPhone",
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Medium,
-                color = Palette.TextPrimary,
-                letterSpacing = (-0.5).sp
-            )
-        }
-
-        // Hero Device Frame Card (reference image 2 layout, quiet graphite craft)
+        // Last connected device hero card (matches reference image 2 layout)
         item {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -382,7 +700,7 @@ private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(148.dp)
+                            .height(142.dp)
                             .background(Palette.Well, RoundedCornerShape(14.dp))
                             .border(1.dp, Palette.Hairline, RoundedCornerShape(14.dp))
                     ) {
@@ -403,9 +721,15 @@ private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                                     color = Palette.TextSecondary,
                                     fontFamily = FontFamily.Monospace
                                 )
+                            } else if (activeDevice != null && activeDevice.androidLabel.isNotBlank()) {
+                                Text(
+                                    text = activeDevice.androidLabel,
+                                    fontSize = 12.sp,
+                                    color = Palette.TextMuted
+                                )
                             } else {
                                 Text(
-                                    text = if (s.isConnected) "ADB session active" else "No active session",
+                                    text = if (s.isConnected) "ADB session active" else "Last connected device",
                                     fontSize = 12.sp,
                                     color = Palette.TextMuted
                                 )
@@ -435,25 +759,20 @@ private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                             )
                         }
                         Spacer(Modifier.width(12.dp))
-                        OutlinePillButton(
-                            text = if (s.isConnected) "Manage" else "Connect",
-                            onClick = {
-                                tap()
-                                vm.goToStep(WizardStep.CONNECT)
-                            }
-                        )
+                        SubtleBadge(if (s.isConnected) "Active" else "Saved")
                     }
                 }
             }
         }
 
-        // Primary CTA pill (matches quiet tonal pill feel from reference image 2)
+        // Primary tonal pill button ("Run Setup again" from image 2)
         item {
             PrimaryPillButton(
                 text = when {
-                    !s.isConnected -> "Connect phone"
+                    !s.isConnected && s.savedDevices.isEmpty() -> "Connect phone"
+                    !s.isConnected -> "Run Setup again"
                     s.scan == null -> "Scan phone"
-                    else -> "Run scan again"
+                    else -> "Run Setup again"
                 },
                 tonal = true,
                 enabled = !s.busy,
@@ -470,7 +789,7 @@ private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
             )
         }
 
-        // Grouped action rows
+        // Core feature rows matching reference image 2
         item {
             GroupedCard {
                 ChevronRow(
@@ -487,17 +806,30 @@ private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                 )
                 CardDivider()
                 ChevronRow(
-                    title = "High storage and RAM",
-                    subtitle = if (s.scan != null) "Inspect largest apps and background memory" else "Measured during scan",
+                    title = "Switched off (${s.revertHistory.size})",
+                    subtitle = "Put any of them back",
                     onClick = {
                         tap()
-                        vm.goToStep(if (s.scan != null) WizardStep.REVIEW else if (s.isConnected) WizardStep.SCAN else WizardStep.CONNECT)
+                        vm.goToStep(WizardStep.SWITCHED_OFF)
                     }
                 )
                 CardDivider()
                 ChevronRow(
-                    title = "Restore point (${s.revertHistory.size})",
-                    subtitle = if (s.revertHistory.isEmpty()) "No saved actions yet" else "Undo any previous change",
+                    title = "Check for leftovers",
+                    subtitle = "After a phone software update",
+                    onClick = {
+                        tap()
+                        vm.openLeftoversCheck()
+                    }
+                )
+                CardDivider()
+                ChevronRow(
+                    title = "Restore point",
+                    subtitle = if (s.revertHistory.isEmpty()) {
+                        "No saved changes yet"
+                    } else {
+                        "${s.revertHistory.first().timestamp}. Undo everything from here."
+                    },
                     onClick = {
                         tap()
                         vm.goToStep(WizardStep.REVERT)
@@ -505,17 +837,8 @@ private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                 )
                 CardDivider()
                 ChevronRow(
-                    title = "Report",
-                    subtitle = if (s.report != null) "Before and after summary ready" else "Measured after applying changes",
-                    onClick = {
-                        tap()
-                        vm.goToStep(if (s.report != null) WizardStep.REPORT else if (s.scan != null) WizardStep.APPLY else WizardStep.CONNECT)
-                    }
-                )
-                CardDivider()
-                ChevronRow(
                     title = "App settings",
-                    subtitle = "Haptics, screen wake, phone key",
+                    subtitle = "Haptics, screen wake, privacy, key",
                     onClick = {
                         tap()
                         vm.openSettings()
@@ -523,6 +846,68 @@ private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                 )
             }
         }
+
+        // Saved / previously connected devices list
+        if (s.savedDevices.isNotEmpty()) {
+            item { SectionLabel("Connected devices (${s.savedDevices.size})") }
+            item {
+                GroupedCard {
+                    s.savedDevices.forEachIndexed { idx, dev ->
+                        if (idx > 0) CardDivider()
+                        ChevronRow(
+                            title = dev.name,
+                            subtitle = buildString {
+                                if (dev.androidLabel.isNotBlank()) append(dev.androidLabel)
+                                else append(if (dev.mode == ConnectionMode.THIS_PHONE) "This phone" else "Wi-Fi ADB")
+                                if (dev.lastChecked.isNotBlank()) append(" · Checked ${dev.lastChecked}")
+                            },
+                            trailingText = if (dev.id == s.activeDeviceId) "Last" else null,
+                            onClick = {
+                                tap()
+                                vm.selectSavedDevice(dev)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // "+ Set up another phone" footer row (matches reference image 2)
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Palette.Surface,
+                border = BorderStroke(1.dp, Palette.Hairline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        tap()
+                        vm.setMode(ConnectionMode.ANOTHER_PHONE)
+                        vm.goToStep(WizardStep.CONNECT)
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = Palette.TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Set up another phone",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Palette.TextPrimary
+                    )
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(12.dp)) }
     }
 }
 
@@ -1771,35 +2156,33 @@ private fun ReportScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
 }
 
 @Composable
-private fun RevertScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
+private fun SwitchedOffScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                GroupedCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            if (s.isConnected) "Undo saved actions over ADB, newest first."
-                            else "Connect to your phone first to run revert commands.",
-                            fontSize = 13.sp,
-                            color = if (s.isConnected) Palette.TextSecondary else Palette.Warn
-                        )
-                        Text(
-                            "Downloaded-type (†) apps cannot be restored by ADB — reinstall them from Google Play.",
-                            fontSize = 12.sp,
-                            color = Palette.TextMuted
-                        )
-                        if (s.revertHistory.isNotEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinePillButton(text = "rollback.sh", onClick = { tap(); vm.shareExport("rollback.sh") }, modifier = Modifier.weight(1f))
-                                OutlinePillButton(text = "rollback.bat", onClick = { tap(); vm.shareExport("rollback.bat") }, modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
+                Text(
+                    text = "Switched off",
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Palette.TextPrimary,
+                    letterSpacing = (-0.5).sp
+                )
+            }
+            item {
+                Text(
+                    text = if (s.isConnected) {
+                        "Put any app back individually over ADB. Downloaded-type (†) apps must be reinstalled from Google Play."
+                    } else {
+                        "Connect to your phone first to put apps back."
+                    },
+                    fontSize = 14.sp,
+                    color = if (s.isConnected) Palette.TextSecondary else Palette.Warn,
+                    lineHeight = 20.sp
+                )
             }
 
             if (s.revertLogs.isNotEmpty()) {
@@ -1814,7 +2197,7 @@ private fun RevertScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
             if (s.revertHistory.isEmpty()) {
                 item {
                     Text(
-                        "No saved reversible changes yet.",
+                        "No switched-off apps saved yet.",
                         fontSize = 13.sp,
                         color = Palette.TextMuted,
                         modifier = Modifier.padding(top = 8.dp)
@@ -1845,7 +2228,7 @@ private fun RevertScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                             }
                             Spacer(Modifier.width(10.dp))
                             OutlinePillButton(
-                                text = "Revert",
+                                text = "Put back",
                                 onClick = { tap(); vm.revertOne(rec) },
                                 enabled = !s.busy && s.isConnected
                             )
@@ -1854,32 +2237,128 @@ private fun RevertScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RevertScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
+    var showUndoConfirm by remember { mutableStateOf(false) }
+    val zipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            vm.exportRestoreZip(uri)
+        }
+    }
+    val savedLabel = s.revertHistory.firstOrNull()?.timestamp ?: ""
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            text = "Restore point",
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Medium,
+            color = Palette.TextPrimary,
+            letterSpacing = (-0.5).sp
+        )
+        Text(
+            text = if (savedLabel.isNotBlank()) "Saved $savedLabel" else "No restore point saved yet",
+            fontSize = 14.sp,
+            color = Palette.TextSecondary
+        )
+
+        GroupedCard {
+            ChevronRow(
+                title = "Undo everything",
+                subtitle = if (savedLabel.isNotBlank()) {
+                    "Put the phone back to how it was on $savedLabel"
+                } else {
+                    "No saved actions to undo yet"
+                },
+                onClick = {
+                    tap()
+                    if (s.revertHistory.isEmpty()) return@ChevronRow
+                    if (!s.isConnected) {
+                        vm.openLeftoversCheck()
+                    } else {
+                        showUndoConfirm = true
+                    }
+                }
+            )
+            CardDivider()
+            ChevronRow(
+                title = "Save a copy",
+                subtitle = "Saves a zip file to a place you choose.",
+                onClick = {
+                    tap()
+                    val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                    zipLauncher.launch("cleanphone-restore-$stamp.zip")
+                }
+            )
+        }
 
         if (s.revertHistory.isNotEmpty()) {
-            Surface(
-                color = Palette.Surface,
-                border = BorderStroke(1.dp, Palette.Hairline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "${s.revertHistory.size} saved",
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 14.sp,
-                        color = Palette.TextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    PrimaryPillButton(
-                        text = "Revert all",
-                        onClick = { tap(); vm.revertAll() },
-                        enabled = !s.busy && s.isConnected
-                    )
-                }
+            GroupedCard {
+                ChevronRow(
+                    title = "View switched-off apps (${s.revertHistory.size})",
+                    subtitle = "Put back individual apps instead of everything",
+                    onClick = {
+                        tap()
+                        vm.goToStep(WizardStep.SWITCHED_OFF)
+                    }
+                )
             }
         }
+
+        if (s.status.isNotBlank() && s.status.startsWith("Saved restore point")) {
+            Text(s.status, fontSize = 12.sp, color = Palette.Good)
+        }
+
+        if (s.revertLogs.isNotEmpty()) {
+            SectionLabel("Last restore log")
+            MonoWell(
+                text = s.revertLogs.take(10).joinToString("\n"),
+                maxLines = 12
+            )
+        }
+    }
+
+    if (showUndoConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUndoConfirm = false },
+            containerColor = Palette.Surface,
+            titleContentColor = Palette.TextPrimary,
+            textContentColor = Palette.TextSecondary,
+            title = { Text("Undo everything?", fontSize = 18.sp, fontWeight = FontWeight.Medium) },
+            text = {
+                Text(
+                    "Reverts all ${s.revertHistory.size} saved change(s) over ADB. Downloaded-type (†) apps still need to be reinstalled from Google Play.",
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showUndoConfirm = false }) {
+                    Text("Cancel", color = Palette.TextSecondary)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        tap()
+                        showUndoConfirm = false
+                        vm.revertAll()
+                    }
+                ) {
+                    Text("Undo everything", color = Palette.TextPrimary, fontWeight = FontWeight.Medium)
+                }
+            }
+        )
     }
 }
 

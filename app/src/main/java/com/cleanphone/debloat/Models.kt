@@ -6,12 +6,14 @@ enum class ConnectionMode {
 }
 
 enum class WizardStep {
+    LANDING,
     HOME,
     CONNECT,
     SCAN,
     REVIEW,
     APPLY,
     REPORT,
+    SWITCHED_OFF,
     REVERT,
     SETTINGS,
     PROBLEM_REPORT
@@ -68,6 +70,18 @@ data class DiscoveredEndpoint(
     val host: String,
     val port: Int,
     val serviceType: String
+)
+
+data class SavedDevice(
+    val id: String,
+    val name: String,
+    val model: String = "",
+    val host: String,
+    val connectPort: String = "",
+    val mode: ConnectionMode = ConnectionMode.THIS_PHONE,
+    val androidLabel: String = "",
+    val lastChecked: String = "",
+    val switchedOffCount: Int = 0
 )
 
 data class DeviceInfo(
