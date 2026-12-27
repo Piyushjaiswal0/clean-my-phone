@@ -101,15 +101,22 @@ class RulesEngine(private val context: Context) {
     ): ClassificationResult {
         val uad = loadUadList()
 
-        // Determine downloaded-type (†) packages
+        // Determine downloaded-type (†) and OEM preload-path packages
         val downloadedType = mutableSetOf<String>()
         downloadedType.addAll(downloaded)
+        val preloadPathPkgs = mutableSetOf<String>()
         apkPaths.forEach { (pkg, path) ->
-            if (device.isVivoFamily && path.startsWith("/system/custom/app")) {
-                downloadedType.add(pkg)
-            }
-            if (path.startsWith("/my_preload") || path.startsWith("/my_stock/del-app") || path.startsWith("/my_product/del-app") || path.startsWith("/product/data-app") || path.startsWith("/cust/app")) {
-                if (downloaded.contains(pkg)) downloadedType.add(pkg)
+            val inPreloadDir = path.startsWith("/my_preload") ||
+                path.startsWith("/my_stock/del-app") ||
+                path.startsWith("/my_product/del-app") ||
+                path.startsWith("/product/data-app") ||
+                path.startsWith("/cust/app") ||
+                (device.isVivoFamily && path.startsWith("/system/custom/app"))
+            if (inPreloadDir) {
+                preloadPathPkgs.add(pkg)
+                if (device.isVivoFamily && path.startsWith("/system/custom/app")) {
+                    downloadedType.add(pkg)
+                }
             }
         }
 
@@ -272,7 +279,7 @@ class RulesEngine(private val context: Context) {
             assigned.add(pkg)
         }
 
-        // Remaining packages: Safety, Probably Yours, Partner Preloads, Group B, Group C
+        // Remaining packages: Safety, Always-Yours (visible opt-in), Partner Preloads, UAD-ng Group B, Group C
         for (pkg in installed.sorted()) {
             if (pkg in assigned || protectedPkgs.containsKey(pkg)) continue
             val entry = uad[pkg.lowercase()]
@@ -285,55 +292,76 @@ class RulesEngine(private val context: Context) {
                 safetyKept.add(pkg to "Left out for safety")
                 continue
             }
-            if (isPartnerPreload(pkg)) {
+
+            // Always protect WhatsApp, everyday Google apps, UPI/banking/gov/operator, Netflix, maker everyday tools
+            if (isAlwaysYours(pkg)) {
+                val name = friendlyName(pkg, entry)
+                probablyYours.add(pkg to name)
                 assigned.add(pkg)
+                rawCandidates.add(
+                    Candidate(
+                        id = "",
+                        packageName = pkg,
+                        displayName = name,
+                        subGroup = "Not suggested (your app)",
+                        description = entry?.description?.let(::shortDesc) ?: "Everyday, messaging, banking, or system tool app",
+                        whatYouLose = "Not suggested. If removed, you may lose local data and must sign in again after reinstalling.",
+                        group = CandidateGroup.PROBABLY_YOURS,
+                        action = DebloatAction.UNINSTALL,
+                        source = if (entry != null) "UAD-ng" else "AI",
+                        isDownloadedType = downloadedType.contains(pkg),
+                        isAlreadyOff = disabled.contains(pkg),
+                        warning = "Not suggested — opt in only if you don't use this app.",
+                        selected = false
+                    )
+                )
+                continue
+            }
+
+            // Partner preloads (exact list, preload directories, game/loan patterns, or UAD-ng preinstalled bloat)
+            if (isPartnerPreload(pkg, entry, preloadPathPkgs)) {
+                assigned.add(pkg)
+                val pLow = pkg.lowercase()
+                val loseNote = when (pLow) {
+                    "com.facebook.katana", "com.instagram.android", "com.spotify.music" ->
+                        "Partner preload. Your account and posts stay online; sign in again after reinstalling."
+                    "net.one97.paytm", "com.phonepe.app" ->
+                        "Partner preload. You must sign in again after reinstalling."
+                    "com.truecaller" ->
+                        "Partner preload. Your blocked-number list and settings are lost; sign in again after reinstalling."
+                    else ->
+                        "Partner preload. If you use it, exclude it. Reinstall from Play Store if needed."
+                }
                 rawCandidates.add(
                     Candidate(
                         id = "",
                         packageName = pkg,
                         displayName = friendlyName(pkg, entry),
                         subGroup = "Games and partner apps",
-                        description = "Partner preload app",
-                        whatYouLose = "Partner preload. Reinstall from Play Store if needed.",
+                        description = entry?.description?.let(::shortDesc) ?: "Preinstalled partner / bloatware app",
+                        whatYouLose = loseNote,
                         group = CandidateGroup.GROUP_B_RECOMMENDED,
-                        action = DebloatAction.UNINSTALL,
+                        action = sysUninstallOrDisable(pkg),
                         source = if (entry != null) "UAD-ng" else "AI",
-                        isDownloadedType = true,
+                        isDownloadedType = downloadedType.contains(pkg),
                         isAlreadyOff = disabled.contains(pkg),
                         isPartnerPreload = true,
+                        warning = refusalHint(pkg, device),
                         selected = false
                     )
                 )
                 continue
             }
-            if (isProbablyYours(pkg, downloadedType)) {
-                probablyYours.add(pkg to friendlyName(pkg, entry))
-                // Offer as optional Group C background restrict if not messaging/banking/essential
-                if (isGroupCCandidate(pkg)) {
-                    rawCandidates.add(
-                        Candidate(
-                            id = "",
-                            packageName = pkg,
-                            displayName = friendlyName(pkg, entry),
-                            subGroup = "Rarely used apps",
-                            description = "Stops waking up in background",
-                            whatYouLose = "Notifications may arrive late until opened.",
-                            group = CandidateGroup.GROUP_C,
-                            action = DebloatAction.BG_RESTRICT,
-                            source = if (entry != null) "UAD-ng" else "AI",
-                            isDownloadedType = downloadedType.contains(pkg),
-                            isAlreadyOff = disabled.contains(pkg),
-                            warning = if (device.isColorOsFamily) "ColorOS may block app-ops; bucket resets on reboot." else null,
-                            selected = false
-                        )
-                    )
-                }
-                continue
-            }
 
-            if (entry != null) {
+            val isUserDownloaded = downloadedType.contains(pkg)
+            val isOemOrCarrier = entry != null &&
+                (entry.list.equals("Oem", true) || entry.list.equals("Carrier", true))
+
+            // Classify system apps and OEM/Carrier apps (even if in pm list -3) using UAD-ng
+            if (entry != null && (!isUserDownloaded || isOemOrCarrier)) {
                 when (entry.removal) {
                     "Recommended" -> {
+                        assigned.add(pkg)
                         rawCandidates.add(
                             Candidate(
                                 id = "",
@@ -345,14 +373,16 @@ class RulesEngine(private val context: Context) {
                                 group = CandidateGroup.GROUP_B_RECOMMENDED,
                                 action = sysUninstallOrDisable(pkg),
                                 source = "UAD-ng",
-                                isDownloadedType = downloadedType.contains(pkg),
+                                isDownloadedType = isUserDownloaded,
                                 isAlreadyOff = disabled.contains(pkg),
                                 warning = refusalHint(pkg, device),
                                 selected = false
                             )
                         )
+                        continue
                     }
                     "Advanced" -> {
+                        assigned.add(pkg)
                         rawCandidates.add(
                             Candidate(
                                 id = "",
@@ -364,14 +394,16 @@ class RulesEngine(private val context: Context) {
                                 group = CandidateGroup.GROUP_B_ADVANCED,
                                 action = sysUninstallOrDisable(pkg),
                                 source = "UAD-ng",
-                                isDownloadedType = downloadedType.contains(pkg),
+                                isDownloadedType = isUserDownloaded,
                                 isAlreadyOff = disabled.contains(pkg),
                                 warning = refusalHint(pkg, device),
                                 selected = false
                             )
                         )
+                        continue
                     }
                     "Expert" -> {
+                        assigned.add(pkg)
                         rawCandidates.add(
                             Candidate(
                                 id = "",
@@ -383,16 +415,63 @@ class RulesEngine(private val context: Context) {
                                 group = CandidateGroup.GROUP_B_EXPERT,
                                 action = if (device.sdk in 21..22) DebloatAction.HIDE else DebloatAction.DISABLE,
                                 source = "UAD-ng",
-                                isDownloadedType = downloadedType.contains(pkg),
+                                isDownloadedType = isUserDownloaded,
                                 isAlreadyOff = disabled.contains(pkg),
                                 warning = refusalHint(pkg, device),
                                 selected = false
                             )
                         )
+                        continue
                     }
                     "Unsafe" -> {
                         safetyKept.add(pkg to "UAD-ng Unsafe")
+                        continue
                     }
+                }
+            }
+
+            // Remaining downloaded apps (likely installed by user): offer Group C bg-restrict or Your apps opt-in
+            if (isUserDownloaded) {
+                val name = friendlyName(pkg, entry)
+                probablyYours.add(pkg to name)
+                assigned.add(pkg)
+                if (isGroupCCandidate(pkg)) {
+                    val isEmail = pkg.lowercase().contains("mail")
+                    rawCandidates.add(
+                        Candidate(
+                            id = "",
+                            packageName = pkg,
+                            displayName = name,
+                            subGroup = "Rarely used apps",
+                            description = entry?.description?.let(::shortDesc) ?: "Stops waking up in background",
+                            whatYouLose = if (isEmail) "Email app: notifications may arrive late." else "Notifications may arrive late until opened.",
+                            group = CandidateGroup.GROUP_C,
+                            action = DebloatAction.BG_RESTRICT,
+                            source = if (entry != null) "UAD-ng" else "AI",
+                            isDownloadedType = true,
+                            isAlreadyOff = disabled.contains(pkg),
+                            warning = if (device.isColorOsFamily) "ColorOS may block app-ops; bucket resets on reboot." else null,
+                            selected = false
+                        )
+                    )
+                } else {
+                    rawCandidates.add(
+                        Candidate(
+                            id = "",
+                            packageName = pkg,
+                            displayName = name,
+                            subGroup = "Not suggested (your app)",
+                            description = entry?.description?.let(::shortDesc) ?: "Installed app (kept by default)",
+                            whatYouLose = "Not suggested. If removed, you must sign in again after reinstalling.",
+                            group = CandidateGroup.PROBABLY_YOURS,
+                            action = DebloatAction.UNINSTALL,
+                            source = if (entry != null) "UAD-ng" else "AI",
+                            isDownloadedType = true,
+                            isAlreadyOff = disabled.contains(pkg),
+                            warning = "Not suggested — opt in only if you don't use this app.",
+                            selected = false
+                        )
+                    )
                 }
             }
         }
@@ -405,7 +484,8 @@ class RulesEngine(private val context: Context) {
             CandidateGroup.GROUP_B_RECOMMENDED to "R",
             CandidateGroup.GROUP_B_ADVANCED to "V",
             CandidateGroup.GROUP_B_EXPERT to "E",
-            CandidateGroup.GROUP_C to "C"
+            CandidateGroup.GROUP_C to "C",
+            CandidateGroup.PROBABLY_YOURS to "Y"
         )
         for (c in rawCandidates.sortedWith(compareBy({ it.group.ordinal }, { it.subGroup }, { it.displayName.lowercase() }))) {
             val n = (counters[c.group] ?: 0) + 1
@@ -500,9 +580,14 @@ class RulesEngine(private val context: Context) {
         return desc.contains("app store") && !desc.contains("google play")
     }
 
-    private fun isPartnerPreload(pkg: String): Boolean {
+    private fun isPartnerPreload(pkg: String, entry: UadEntry?, preloadPathPkgs: Set<String>): Boolean {
         val p = pkg.lowercase()
-        return p in PARTNER_PRELOADS || p.contains("katanlabs")
+        if (p in PARTNER_PRELOADS || p.contains("katanlabs")) return true
+        if (pkg in preloadPathPkgs) return true
+        if (GAME_OR_LOAN_PATTERNS.any { p.contains(it) }) return true
+        val desc = entry?.description?.lowercase() ?: ""
+        return entry?.removal.equals("Recommended", true) &&
+            (desc.contains("pre-installed") || desc.contains("preinstalled") || desc.contains("bloatware"))
     }
 
     private fun isHardDenylisted(pkg: String, entry: UadEntry?, device: DeviceInfo): Boolean {
@@ -531,19 +616,22 @@ class RulesEngine(private val context: Context) {
         return desc.contains("emergency alert") || desc.contains("wi-fi calling") || desc.contains("aptx") || desc.contains("captive portal")
     }
 
-    private fun isProbablyYours(pkg: String, downloaded: Set<String>): Boolean {
+    private fun isAlwaysYours(pkg: String): Boolean {
         val p = pkg.lowercase()
         if (p in PROBABLY_YOURS_EXACT) return true
-        if (p in downloaded && !isPartnerPreload(p)) return true
-        return false
+        if (p in PARTNER_PRELOADS) return false
+        return ALWAYS_YOURS_PATTERNS.any { p.contains(it) }
     }
 
     private fun isGroupCCandidate(pkg: String): Boolean {
         val p = pkg.lowercase()
+        if (p in PROBABLY_YOURS_EXACT) return false
         val blocked = listOf(
             "whatsapp", "telegram", "signal", "messaging", "dialer", "telecom", "pay", "upi",
             "bank", "bhim", "cred", "alarm", "clock", "health", "fit", "vpn", "keyboard", "inputmethod",
-            "launcher", "digilocker", "umang", "aadhaar", "sancharsaathi"
+            "launcher", "digilocker", "umang", "aadhaar", "sancharsaathi",
+            "email", "gmail", "calendar", "assistantfunction", "step", "wellbeing", "forest",
+            "recorder", "notes", "calculator", "weather"
         )
         return blocked.none { p.contains(it) }
     }
@@ -636,12 +724,35 @@ class RulesEngine(private val context: Context) {
             "com.agoda.mobile.consumer", "com.makemytrip", "com.snapchat.android",
             "com.linkedin.android", "com.openai.chatgpt", "com.eterno", "com.eterno.shortvideos",
             "in.mohalla.sharechat", "in.mohalla.video", "com.facebook.katana",
-            "com.instagram.android", "com.spotify.music", "in.startv.hotstar",
-            "com.adobe.spark.post", "net.one97.paytm", "com.phonepe.app",
+            "com.instagram.android", "com.spotify.music", "com.spotify.lite", "in.startv.hotstar",
+            "org.mozilla.firefox", "com.adobe.spark.post", "net.one97.paytm", "com.phonepe.app",
             "com.finshell.fin", "com.nebula.arrows", "com.truecaller",
+            "com.block.juggle", "com.king.candycrushsaga", "com.king.candycrushsodasaga",
+            "com.vitastudio.mahjong", "com.oakever.tiletrip", "com.tripledot.woodoku",
+            "com.dream11.fantasy", "com.mpl.androidapp", "com.ludo.king",
+            "com.jungleerummy.playcashgame", "com.rummycircle.android",
+            "com.booking", "com.tripadvisor.tripadvisor", "com.nykaa.app",
+            "com.grofers.customerapp", "com.zeptoconsumerapp",
+            "com.kreditbee.android", "com.naviapp", "com.cashe.android",
+            "com.moneytap.android", "com.whizdm.moneyview.loans",
+            "com.jio.media.jiobeats", "com.bsbportal.music", "com.mxtech.videoplayer.ad",
+            "com.ucmobile.intl", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.kwai.video",
             "com.vivo.website", "com.vivo.childrenmode", "com.vivo.easyshare",
             "com.vivo.browser", "com.vivo.video", "com.vivo.compass",
-            "com.opera.browser", "com.opera.mini.native", "com.gaana"
+            "com.vivo.space", "com.vivo.feedback", "com.vivo.tips", "com.vivo.hybrid",
+            "com.mi.globalbrowser", "com.miui.videoplayer",
+            "com.opera.browser", "com.opera.mini.native", "com.opera.browser.beta", "com.gaana"
+        )
+        private val GAME_OR_LOAN_PATTERNS = listOf(
+            "candycrush", "blockblast", "block.juggle", "mahjong", "tiletrip", "woodoku",
+            "rummy", "dream11", "ludo.king", "bubblepop", "bubbleshooter", "watersort",
+            "wordconnect", "kreditbee", "moneyview", "cashe.android", "finshell"
+        )
+        private val ALWAYS_YOURS_PATTERNS = listOf(
+            "whatsapp", "telegram", "signal", "digilocker", "umang", "maadhaar", "aarogyasetu",
+            "bhim", "amazonpay", "mobikwik", "cred", "upiapp", "myairtelapp", "myjio",
+            "calculator", "soundrecorder", "screenrecorder", "filemanager", "bbkmusic", "vivo.notes",
+            "vivo.weather", "miui.notes", "miui.weather2", "popupcalculator"
         )
         private val CORE_DENYLIST = setOf(
             "android", "com.android.systemui", "com.android.settings", "com.android.shell",
@@ -669,7 +780,8 @@ class RulesEngine(private val context: Context) {
         private val SAFETY_KEEP_EXACT = setOf(
             "com.qualcomm.qti.xrcb", "com.mediatek.wfo.impl", "com.volte.config",
             "com.miui.systemui.plugin", "com.motorola.launcherconfig", "com.motorola.launcher3",
-            "com.motorola.ccc.ota", "com.iqoo.secure"
+            "com.motorola.ccc.ota", "com.iqoo.secure",
+            "com.bbk.theme", "com.oplus.themestore", "com.android.thememanager"
         )
         private val SAMSUNG_SAFETY = setOf(
             "com.sec.spp.push", "com.samsung.android.app.updatecenter", "com.samsung.android.rampart",
@@ -698,7 +810,7 @@ class RulesEngine(private val context: Context) {
             "com.google.android.apps.nbu.paisa.user", "in.org.npci.upiapp",
             "com.dot.app.sancharsaathi", "com.jio.myjio", "com.myairtelapp",
             "com.whatsapp", "com.netflix.mediaclient", "com.samsung.android.forest",
-            "com.vivo.assistantfunction"
+            "com.vivo.assistantfunction", "com.google.android.apps.wellbeing"
         )
         private val COLOROS_REFUSALS = setOf(
             "com.heytap.market", "com.nearme.gamecenter", "com.nearme.instant.platform", "com.oplus.olc"
@@ -719,6 +831,15 @@ class RulesEngine(private val context: Context) {
             "com.heytap.pictorial" to "Lock Screen Magazine",
             "com.coloros.pictorial" to "Lock Screen Magazine",
             "com.vivo.magazine" to "Lock Screen Poster",
+            "com.vivo.browser" to "vivo Browser",
+            "com.vivo.website" to "vivo.com",
+            "com.vivo.space" to "vivo.com Space",
+            "com.vivo.childrenmode" to "Kids Mode",
+            "com.vivo.easyshare" to "EasyShare",
+            "com.vivo.compass" to "vivo Compass",
+            "com.vivo.video" to "vivo Video",
+            "com.vivo.feedback" to "vivo Feedback",
+            "com.vivo.hybrid" to "Quick Apps",
             "com.motorola.smartfeed" to "Moto Smart Feed",
             "com.motorola.brapps" to "App Box",
             "com.motorola.ccc.notification" to "Moto Notifications",
@@ -735,10 +856,29 @@ class RulesEngine(private val context: Context) {
             "com.facebook.katana" to "Facebook",
             "com.instagram.android" to "Instagram",
             "com.spotify.music" to "Spotify",
+            "com.gaana" to "Gaana",
             "in.startv.hotstar" to "JioHotstar",
+            "org.mozilla.firefox" to "Firefox",
+            "com.opera.browser" to "Opera Browser",
+            "com.opera.mini.native" to "Opera Mini",
+            "com.opera.browser.beta" to "Opera Beta",
+            "com.block.juggle" to "Block Blast",
             "net.one97.paytm" to "Paytm",
             "com.phonepe.app" to "PhonePe",
-            "com.truecaller" to "Truecaller"
+            "com.truecaller" to "Truecaller",
+            "com.whatsapp" to "WhatsApp",
+            "com.netflix.mediaclient" to "Netflix",
+            "com.google.android.gm" to "Gmail",
+            "com.google.android.apps.docs" to "Google Drive",
+            "com.google.android.apps.maps" to "Google Maps",
+            "com.google.android.apps.photos" to "Google Photos",
+            "com.google.android.youtube" to "YouTube",
+            "com.google.android.calendar" to "Google Calendar",
+            "com.google.android.apps.bard" to "Gemini",
+            "com.google.android.apps.messaging" to "Google Messages",
+            "com.google.android.apps.nbu.files" to "Files by Google",
+            "com.google.android.apps.googleassistant" to "Google Assistant",
+            "com.google.android.apps.nbu.paisa.user" to "Google Pay"
         )
     }
 }

@@ -170,9 +170,10 @@ class DebloatEngine(
         onStep(6, ScanStepState.DONE, "Free: ${fmtMb(before.dataFreeMb)} • RAM free: ${fmtMb(before.freeRamMb)}", System.currentTimeMillis() - t6)
 
         val t7 = System.currentTimeMillis()
+        val dbCount = rules.cachedDatabaseCount()
         onStatus("Classifying apps with UAD-ng rules...")
-        onStep(7, ScanStepState.RUNNING, "Matching bundled uad_lists.json", null)
-        onLog("→ Classifying ${pkgList.size} packages against bundled UAD-ng rules")
+        onStep(7, ScanStepState.RUNNING, if (dbCount > 0) "Matching UAD-ng ($dbCount entries)" else "Built-in rules (offline)", null)
+        onLog(if (dbCount > 0) "→ Classifying ${pkgList.size} packages against $dbCount UAD-ng entries" else "→ Classifying ${pkgList.size} packages (UAD-ng offline fallback)")
         val classified = rules.buildCandidates(
             device = device,
             installed = pkgList,
@@ -444,16 +445,21 @@ class DebloatEngine(
                 }
 
                 if (device.sdk >= 30) {
-                    val prevBucket = bucketName(adb.shell("am get-standby-bucket $pkg").trim().toIntOrNull())
-                    adb.shell("am set-standby-bucket $pkg restricted")
-                    val afterBucket = adb.shell("am get-standby-bucket $pkg").trim()
-                    if (afterBucket == "45") {
-                        anyOk = true
-                        if (prevBucket != null && prevBucket != "restricted") {
-                            rb.add("adb shell am set-standby-bucket $pkg $prevBucket")
-                        }
-                        msgs.add("bucket=45")
-                    } else msgs.add("bucket=$afterBucket")
+                    val prevCode = adb.shell("am get-standby-bucket $pkg").trim().toIntOrNull()
+                    if (prevCode == 5 || prevCode == 50) {
+                        msgs.add("bucket=$prevCode (exempt/never, kept)")
+                    } else {
+                        val prevBucket = bucketName(prevCode)
+                        adb.shell("am set-standby-bucket $pkg restricted")
+                        val afterBucket = adb.shell("am get-standby-bucket $pkg").trim()
+                        if (afterBucket == "45") {
+                            anyOk = true
+                            if (prevBucket != null && prevBucket != "restricted") {
+                                rb.add("adb shell am set-standby-bucket $pkg $prevBucket")
+                            }
+                            msgs.add("bucket=45")
+                        } else msgs.add("bucket=$afterBucket")
+                    }
                 }
 
                 ExecutionEntry(ts, pkg, c.displayName, c.group, c.action, anyOk, msgs.joinToString("; ").ifBlank { "ok" }, rb)

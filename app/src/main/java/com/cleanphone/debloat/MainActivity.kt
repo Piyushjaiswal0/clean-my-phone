@@ -1795,7 +1795,7 @@ private fun formatRamMb(kb: Long): String {
 private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     val scan = s.scan ?: return
     val baseFiltered = s.candidates.filter {
-        it.group == s.activeGroup &&
+        (if (s.searchQuery.isBlank()) it.group == s.activeGroup else true) &&
             (s.searchQuery.isBlank() ||
                 it.displayName.contains(s.searchQuery, true) ||
                 it.packageName.contains(s.searchQuery, true) ||
@@ -1808,6 +1808,8 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     }
     val totalSelected = s.candidates.count { it.selected }
     var showTopConsumers by remember { mutableStateOf(false) }
+    var showProtected by remember { mutableStateOf(false) }
+    var showSafetyKept by remember { mutableStateOf(false) }
 
     val topStorage = remember(scan) {
         scan.before.diskSizeByPackageBytes.entries
@@ -1830,7 +1832,7 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                "${scan.device.fullName} · ${scan.before.totalPackages} apps · ${scan.protectedPackages.size} protected",
+                "${scan.device.fullName} · ${scan.before.totalPackages} apps · ${scan.protectedPackages.size} protected · ${scan.safetyKept.size} kept safe",
                 fontSize = 12.sp,
                 color = Palette.TextSecondary
             )
@@ -1840,8 +1842,8 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                     val count = s.candidates.count { it.group == g }
                     val sel = s.candidates.count { it.group == g && it.selected }
                     FilterChip(
-                        selected = s.activeGroup == g,
-                        onClick = { tap(); vm.setActiveGroup(g) },
+                        selected = s.searchQuery.isBlank() && s.activeGroup == g,
+                        onClick = { tap(); vm.setActiveGroup(g); if (s.searchQuery.isNotBlank()) vm.updateSearch("") },
                         label = { Text("${g.label} ($sel/$count)", fontSize = 11.sp) }
                     )
                 }
@@ -1851,7 +1853,7 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                 OutlinedTextField(
                     value = s.searchQuery,
                     onValueChange = vm::updateSearch,
-                    placeholder = { Text("Search name or package", fontSize = 12.sp) },
+                    placeholder = { Text("Search all apps or packages", fontSize = 12.sp) },
                     leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Palette.TextMuted, modifier = Modifier.size(18.dp)) },
                     trailingIcon = {
                         if (s.searchQuery.isNotEmpty()) {
@@ -1863,11 +1865,15 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = { tap(); vm.setGroupSelection(s.activeGroup, true) }) {
-                    Text("All", color = Palette.TextPrimary, fontSize = 12.sp)
+                if (s.searchQuery.isBlank() && s.activeGroup != CandidateGroup.PROBABLY_YOURS) {
+                    TextButton(onClick = { tap(); vm.setGroupSelection(s.activeGroup, true) }) {
+                        Text("All", color = Palette.TextPrimary, fontSize = 12.sp)
+                    }
                 }
-                TextButton(onClick = { tap(); vm.setGroupSelection(s.activeGroup, false) }) {
-                    Text("None", color = Palette.TextMuted, fontSize = 12.sp)
+                if (s.searchQuery.isBlank()) {
+                    TextButton(onClick = { tap(); vm.setGroupSelection(s.activeGroup, false) }) {
+                        Text("None", color = Palette.TextMuted, fontSize = 12.sp)
+                    }
                 }
             }
 
@@ -1901,6 +1907,33 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (s.searchQuery.isBlank() && s.activeGroup == CandidateGroup.GROUP_A && scan.glanceCheckedNote.isNotBlank()) {
+                item {
+                    GroupedCard {
+                        Text(
+                            scan.glanceCheckedNote,
+                            fontSize = 11.sp,
+                            color = Palette.TextSecondary,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+            if (s.searchQuery.isBlank() && s.activeGroup == CandidateGroup.PROBABLY_YOURS) {
+                item {
+                    GroupedCard {
+                        Text(
+                            "Not suggested. These are everyday, messaging, banking, government, carrier, or personal apps. Check one individually only if you are sure.",
+                            fontSize = 11.sp,
+                            color = Palette.Info,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+
             // High storage & RAM expandable card
             item {
                 GroupedCard(modifier = Modifier.clickable { tap(); showTopConsumers = !showTopConsumers }) {
@@ -1963,7 +1996,7 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
             if (filtered.isEmpty()) {
                 item {
                     Text(
-                        "No items in this category.",
+                        if (s.searchQuery.isNotBlank()) "No apps match \"${s.searchQuery}\"." else "No items in this category.",
                         color = Palette.TextMuted,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(12.dp)
@@ -1981,6 +2014,8 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                         Triple("Optional — review first", Palette.Warn, Palette.WarnBg)
                     CandidateGroup.GROUP_B_EXPERT ->
                         Triple("Not recommended", Palette.Danger, Palette.DangerBg)
+                    CandidateGroup.PROBABLY_YOURS ->
+                        Triple("Your app — not suggested", Palette.Info, Palette.InfoBg)
                 }
 
                 Surface(
@@ -2018,7 +2053,7 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                SubtleBadge(text = recLabel, fg = recColor, bg = recBg)
+                                SubtleBadge(text = if (s.searchQuery.isNotBlank()) c.group.label else recLabel, fg = recColor, bg = recBg)
                                 if (c.sizeBytes > 0L) {
                                     SubtleBadge(text = formatBytesMb(c.sizeBytes), fg = Palette.Warn, bg = Palette.WarnBg)
                                 }
@@ -2056,6 +2091,79 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                             )
                             c.warning?.let {
                                 Text(it, fontSize = 11.sp, color = Palette.Warn)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Protected roles (read-only)
+            item {
+                GroupedCard(modifier = Modifier.clickable { tap(); showProtected = !showProtected }) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Rounded.VerifiedUser, null, tint = Palette.Good, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Protected roles (${scan.protectedPackages.size})",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Palette.TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (showProtected) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = Palette.TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (showProtected) {
+                            scan.protectedPackages.forEach { (pkg, role) ->
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    Text(pkg, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(role, fontSize = 11.sp, color = Palette.Good)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Left out for safety (read-only)
+            if (scan.safetyKept.isNotEmpty()) {
+                item {
+                    GroupedCard(modifier = Modifier.clickable { tap(); showSafetyKept = !showSafetyKept }) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Rounded.Security, null, tint = Palette.TextSecondary, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Left out for safety (${scan.safetyKept.size})",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Palette.TextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = if (showSafetyKept) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = Palette.TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            if (showSafetyKept) {
+                                scan.safetyKept.take(60).forEach { (pkg, reason) ->
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        Text(pkg, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(reason, fontSize = 10.sp, color = Palette.TextMuted)
+                                    }
+                                }
+                                if (scan.safetyKept.size > 60) {
+                                    Text("+ ${scan.safetyKept.size - 60} more core/system components", fontSize = 10.sp, color = Palette.TextMuted)
+                                }
                             }
                         }
                     }

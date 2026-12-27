@@ -41,7 +41,8 @@ enum class CandidateGroup(val label: String) {
     GROUP_B_RECOMMENDED("Recommended"),
     GROUP_B_ADVANCED("Advanced"),
     GROUP_B_EXPERT("Expert (Caution)"),
-    GROUP_C("Background Limit")
+    GROUP_C("Background Limit"),
+    PROBABLY_YOURS("Your apps")
 }
 
 enum class SortMode(val label: String) {

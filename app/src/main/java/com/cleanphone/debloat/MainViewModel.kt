@@ -848,6 +848,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setGroupSelection(group: CandidateGroup, selected: Boolean) {
+        if (group == CandidateGroup.PROBABLY_YOURS && selected) return
         _ui.update { st ->
             st.copy(candidates = st.candidates.map {
                 if (it.group == group) it.copy(selected = selected) else it
