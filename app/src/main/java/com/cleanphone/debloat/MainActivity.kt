@@ -30,6 +30,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,7 +50,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -2079,6 +2090,66 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
 }
 
 @Composable
+private fun AnimatedTrashIcon(color: Color, lidAngleDeg: Float, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(18.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.085f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        // Hinged lid rotating from top-left edge of bin opening
+        rotate(degrees = lidAngleDeg, pivot = Offset(w * 0.18f, h * 0.30f)) {
+            drawLine(color = color, start = Offset(w * 0.15f, h * 0.30f), end = Offset(w * 0.85f, h * 0.30f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            val handle = Path().apply {
+                moveTo(w * 0.36f, h * 0.30f)
+                lineTo(w * 0.36f, h * 0.18f)
+                lineTo(w * 0.64f, h * 0.18f)
+                lineTo(w * 0.64f, h * 0.30f)
+            }
+            drawPath(handle, color = color, style = stroke)
+        }
+        // Bin body
+        val body = Path().apply {
+            moveTo(w * 0.25f, h * 0.40f)
+            lineTo(w * 0.75f, h * 0.40f)
+            lineTo(w * 0.70f, h * 0.86f)
+            lineTo(w * 0.30f, h * 0.86f)
+            close()
+        }
+        drawPath(body, color = color, style = stroke)
+        drawLine(color = color, start = Offset(w * 0.43f, h * 0.54f), end = Offset(w * 0.43f, h * 0.73f), strokeWidth = stroke.width * 0.9f, cap = StrokeCap.Round)
+        drawLine(color = color, start = Offset(w * 0.57f, h * 0.54f), end = Offset(w * 0.57f, h * 0.73f), strokeWidth = stroke.width * 0.9f, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun AnimatedLockIcon(color: Color, shackleLiftFraction: Float, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(18.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.085f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        // Lifting shackle
+        val liftY = -h * 0.16f * shackleLiftFraction
+        translate(top = liftY) {
+            val shackle = Path().apply {
+                moveTo(w * 0.32f, h * 0.47f)
+                lineTo(w * 0.32f, h * 0.30f)
+                cubicTo(w * 0.32f, h * 0.14f, w * 0.68f, h * 0.14f, w * 0.68f, h * 0.30f)
+                lineTo(w * 0.68f, h * 0.47f)
+            }
+            drawPath(shackle, color = color, style = stroke)
+        }
+        // Padlock body
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.20f, h * 0.46f),
+            size = Size(w * 0.60f, h * 0.41f),
+            cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+            style = stroke
+        )
+        drawCircle(color = color, radius = w * 0.055f, center = Offset(w * 0.50f, h * 0.665f))
+    }
+}
+
+@Composable
 private fun ApplySortingStage(s: UiState) {
     val trashCount = s.logs.count { it.success && it.action == DebloatAction.UNINSTALL }
     val lockedCount = s.logs.count { it.success && it.action != DebloatAction.UNINSTALL }
@@ -2093,41 +2164,59 @@ private fun ApplySortingStage(s: UiState) {
         ?: s.logs.firstOrNull()?.action?.label
         ?: ""
     val isUninstall = activeActionRaw.contains("uninstall") || activeActionRaw.isBlank()
+
     val targetColor by animateColorAsState(
         targetValue = if (isUninstall) Palette.Danger else Palette.Warn,
         animationSpec = tween(220),
         label = "targetColor"
     )
-    val targetBg by animateColorAsState(
-        targetValue = if (isUninstall) Palette.DangerBg else Palette.WarnBg,
-        animationSpec = tween(220),
-        label = "targetBg"
-    )
 
-    // Smooth continuous arc pulse while busy (never snaps abruptly when fast ADB calls finish)
-    val infinite = rememberInfiniteTransition(label = "sortFlow")
-    val flow by infinite.animateFloat(
+    // Synchronized smooth continuous cycle (no abrupt snap on fast ADB calls)
+    val infinite = rememberInfiniteTransition(label = "sortCycle")
+    val phase by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1550, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "flow"
-    )
-    val targetBiasX by animateFloatAsState(
-        targetValue = if (isUninstall) -68f else 68f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "biasX"
+        label = "phase"
     )
 
+    // Derived motion curves from shared phase (0..1)
+    val sourceScale = if (s.busy) 1f - 0.05f * kotlin.math.sin(phase * Math.PI).toFloat() else 1f
+    val dropProgress = ((phase - 0.05f) / 0.72f).coerceIn(0f, 1f)
+    val dropAlpha = when {
+        phase < 0.14f -> (phase / 0.14f).coerceIn(0f, 1f)
+        phase < 0.68f -> 1f
+        phase < 0.85f -> ((0.85f - phase) / 0.17f).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val dropTilt = if (isUninstall) -6f - 10f * dropProgress else 5f * (1f - dropProgress)
+    val dropScale = when {
+        phase < 0.62f -> 0.88f + 0.14f * dropProgress
+        else -> (1.02f - 0.45f * ((phase - 0.62f) / 0.23f)).coerceIn(0.5f, 1.02f)
+    }
+
+    val openWave = when {
+        phase < 0.22f -> 0f
+        phase < 0.40f -> (phase - 0.22f) / 0.18f
+        phase < 0.74f -> 1f
+        phase < 0.90f -> (0.90f - phase) / 0.16f
+        else -> 0f
+    }.coerceIn(0f, 1f)
+
+    val lidAngle = if (s.busy && isUninstall) -38f * openWave else 0f
+    val shackleLift = if (s.busy && !isUninstall) openWave else 0f
+
+    val settlePulse = if (phase in 0.72f..0.88f) 1f + 0.045f * kotlin.math.sin(((phase - 0.72f) / 0.16f) * Math.PI).toFloat() else 1f
     val trashScale by animateFloatAsState(
-        targetValue = if (s.busy && isUninstall) 1.03f else 1f,
+        targetValue = if (s.busy && isUninstall) settlePulse else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "trashScale"
     )
     val lockScale by animateFloatAsState(
-        targetValue = if (s.busy && !isUninstall) 1.03f else 1f,
+        targetValue = if (s.busy && !isUninstall) settlePulse else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "lockScale"
     )
@@ -2142,69 +2231,118 @@ private fun ApplySortingStage(s: UiState) {
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Smooth drop stage: app icon + name transitions cleanly while a dot glides into the active chamber
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(152.dp)
+                    .height(176.dp)
                     .background(Palette.Well, RoundedCornerShape(14.dp))
                     .border(1.dp, Palette.Hairline, RoundedCornerShape(14.dp))
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 if (s.busy) {
-                    // Gliding droplet indicator along the path to Trash (left) or Locked (right)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .graphicsLayer {
-                                translationX = targetBiasX * flow * density
-                                translationY = (54f + 44f * flow) * density
-                                scaleX = 1f - 0.35f * flow
-                                scaleY = 1f - 0.35f * flow
-                                alpha = (1f - flow * 0.85f).coerceIn(0f, 1f)
-                            }
-                            .size(10.dp)
-                            .background(targetColor, CircleShape)
-                    )
-
-                    AnimatedContent(
-                        targetState = Triple(s.progressCurrent, activeName, isUninstall),
-                        transitionSpec = {
-                            (slideInVertically(tween(240, easing = FastOutSlowInEasing)) { -it / 3 } +
-                                scaleIn(initialScale = 0.92f, animationSpec = tween(240)) +
-                                fadeIn(tween(200))) togetherWith
-                                (slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 2 } +
-                                    scaleOut(targetScale = 0.78f, animationSpec = tween(220)) +
-                                    fadeOut(tween(180)))
-                        },
-                        label = "activeApp",
-                        modifier = Modifier.align(Alignment.TopCenter)
-                    ) { (_, name, uninstalling) ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .background(targetBg, RoundedCornerShape(14.dp))
-                                    .border(1.dp, targetColor.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        // Centered app icon + name (subtle pulse)
+                        AnimatedContent(
+                            targetState = activeName,
+                            transitionSpec = {
+                                (scaleIn(initialScale = 0.92f, animationSpec = tween(220)) + fadeIn(tween(180))) togetherWith
+                                    (scaleOut(targetScale = 0.88f, animationSpec = tween(180)) + fadeOut(tween(150)))
+                            },
+                            label = "activeAppTile"
+                        ) { name ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = sourceScale
+                                    scaleY = sourceScale
+                                }
                             ) {
-                                Icon(
-                                    imageVector = if (uninstalling) Icons.Rounded.DeleteOutline else Icons.Rounded.Lock,
-                                    contentDescription = null,
-                                    tint = targetColor,
-                                    modifier = Modifier.size(22.dp)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .background(Palette.SurfaceRaised, RoundedCornerShape(14.dp))
+                                        .border(1.dp, Palette.HairlineStrong, RoundedCornerShape(14.dp))
+                                ) {
+                                    Icon(
+                                        imageVector = if (isUninstall) Icons.Rounded.Storefront else Icons.Rounded.Apps,
+                                        contentDescription = null,
+                                        tint = Palette.TextPrimary,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Text(
+                                    text = name,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Palette.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Text(
-                                text = name,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = Palette.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        }
+
+                        // Vertical tapered speed streaks + falling tilted action icon
+                        Box(
+                            contentAlignment = Alignment.TopCenter,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(top = 4.dp)
+                        ) {
+                            Canvas(
+                                modifier = Modifier
+                                    .size(width = 48.dp, height = 56.dp)
+                                    .graphicsLayer {
+                                        translationY = (-6f + 16f * phase) * density
+                                        alpha = (0.9f * kotlin.math.sin(phase * Math.PI).toFloat()).coerceIn(0f, 1f)
+                                    }
+                            ) {
+                                val grad = Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, targetColor.copy(alpha = 0.8f)),
+                                    startY = 0f,
+                                    endY = size.height
+                                )
+                                drawRoundRect(
+                                    brush = grad,
+                                    topLeft = Offset(size.width * 0.28f, size.height * 0.14f),
+                                    size = Size(2.dp.toPx(), size.height * 0.56f),
+                                    cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx()),
+                                    alpha = 0.55f
+                                )
+                                drawRoundRect(
+                                    brush = grad,
+                                    topLeft = Offset(size.width * 0.48f, 0f),
+                                    size = Size(2.2.dp.toPx(), size.height * 0.78f),
+                                    cornerRadius = CornerRadius(1.1.dp.toPx(), 1.1.dp.toPx()),
+                                    alpha = 0.95f
+                                )
+                                drawRoundRect(
+                                    brush = grad,
+                                    topLeft = Offset(size.width * 0.68f, size.height * 0.18f),
+                                    size = Size(2.dp.toPx(), size.height * 0.52f),
+                                    cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx()),
+                                    alpha = 0.55f
+                                )
+                            }
+
+                            Icon(
+                                imageVector = if (isUninstall) Icons.Rounded.DeleteOutline else Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = targetColor,
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .graphicsLayer {
+                                        translationY = (2f + 42f * dropProgress) * density
+                                        rotationZ = dropTilt
+                                        scaleX = dropScale
+                                        scaleY = dropScale
+                                        alpha = dropAlpha
+                                    }
                             )
                         }
                     }
@@ -2226,24 +2364,17 @@ private fun ApplySortingStage(s: UiState) {
                             fontWeight = FontWeight.Medium,
                             color = Palette.TextPrimary
                         )
+                        Text(
+                            text = "$trashCount removed · $lockedCount locked",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = Palette.TextMuted
+                        )
                     }
                 }
-
-                // Bottom destination status hint
-                Text(
-                    text = if (s.busy) {
-                        if (isUninstall) "Sending to dustbin" else "Locking in chamber"
-                    } else {
-                        "$trashCount removed · $lockedCount locked"
-                    },
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = if (s.busy) targetColor else Palette.TextMuted,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
             }
 
-            // Sorted Chambers row: Trash (dustbin) vs Locked
+            // Sorted Chambers row: Trash (animated lid) vs Locked (animated shackle)
             val trashBg by animateColorAsState(
                 targetValue = if (s.busy && isUninstall) Palette.DangerBg else Palette.Well,
                 animationSpec = tween(220),
@@ -2282,11 +2413,9 @@ private fun ApplySortingStage(s: UiState) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = null,
-                            tint = Palette.Danger,
-                            modifier = Modifier.size(16.dp)
+                        AnimatedTrashIcon(
+                            color = if (s.busy && isUninstall) Palette.Danger else Palette.TextSecondary,
+                            lidAngleDeg = lidAngle
                         )
                         Text(
                             text = "Trash",
@@ -2317,11 +2446,9 @@ private fun ApplySortingStage(s: UiState) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = Palette.Warn,
-                            modifier = Modifier.size(16.dp)
+                        AnimatedLockIcon(
+                            color = if (s.busy && !isUninstall) Palette.Warn else Palette.TextSecondary,
+                            shackleLiftFraction = shackleLift
                         )
                         Text(
                             text = "Locked",
