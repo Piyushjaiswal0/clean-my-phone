@@ -638,7 +638,10 @@ class RulesEngine(private val context: Context) {
             "in.mohalla.sharechat", "in.mohalla.video", "com.facebook.katana",
             "com.instagram.android", "com.spotify.music", "in.startv.hotstar",
             "com.adobe.spark.post", "net.one97.paytm", "com.phonepe.app",
-            "com.finshell.fin", "com.nebula.arrows", "com.truecaller"
+            "com.finshell.fin", "com.nebula.arrows", "com.truecaller",
+            "com.vivo.website", "com.vivo.childrenmode", "com.vivo.easyshare",
+            "com.vivo.browser", "com.vivo.video", "com.vivo.compass",
+            "com.opera.browser", "com.opera.mini.native", "com.gaana"
         )
         private val CORE_DENYLIST = setOf(
             "android", "com.android.systemui", "com.android.settings", "com.android.shell",

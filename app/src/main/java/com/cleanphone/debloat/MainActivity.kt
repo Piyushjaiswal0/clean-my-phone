@@ -2183,8 +2183,11 @@ private fun ApplySortingStage(s: UiState) {
         label = "phase"
     )
 
+    val isCapturingReport = s.busy && (s.status.contains("Capturing after measurements", ignoreCase = true) || s.status.contains("building report", ignoreCase = true))
+    val isSorting = s.busy && !isCapturingReport && s.progressCurrent < s.progressTotal + 1
+
     // Derived motion curves from shared phase (0..1)
-    val sourceScale = if (s.busy) 1f - 0.05f * kotlin.math.sin(phase * Math.PI).toFloat() else 1f
+    val sourceScale = if (isSorting) 1f - 0.05f * kotlin.math.sin(phase * Math.PI).toFloat() else 1f
     val dropProgress = ((phase - 0.05f) / 0.72f).coerceIn(0f, 1f)
     val dropAlpha = when {
         phase < 0.14f -> (phase / 0.14f).coerceIn(0f, 1f)
@@ -2206,17 +2209,17 @@ private fun ApplySortingStage(s: UiState) {
         else -> 0f
     }.coerceIn(0f, 1f)
 
-    val lidAngle = if (s.busy && isUninstall) -38f * openWave else 0f
-    val shackleLift = if (s.busy && !isUninstall) openWave else 0f
+    val lidAngle = if (isSorting && isUninstall) -38f * openWave else 0f
+    val shackleLift = if (isSorting && !isUninstall) openWave else 0f
 
     val settlePulse = if (phase in 0.72f..0.88f) 1f + 0.045f * kotlin.math.sin(((phase - 0.72f) / 0.16f) * Math.PI).toFloat() else 1f
     val trashScale by animateFloatAsState(
-        targetValue = if (s.busy && isUninstall) settlePulse else 1f,
+        targetValue = if (isSorting && isUninstall) settlePulse else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "trashScale"
     )
     val lockScale by animateFloatAsState(
-        targetValue = if (s.busy && !isUninstall) settlePulse else 1f,
+        targetValue = if (isSorting && !isUninstall) settlePulse else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "lockScale"
     )
@@ -2239,7 +2242,32 @@ private fun ApplySortingStage(s: UiState) {
                     .border(1.dp, Palette.Hairline, RoundedCornerShape(14.dp))
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                if (s.busy) {
+                if (isCapturingReport) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.4.dp,
+                            color = Palette.Good,
+                            trackColor = Palette.SurfaceRaised
+                        )
+                        Text(
+                            text = "Capturing after measurements...",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Palette.TextPrimary
+                        )
+                        Text(
+                            text = "$trashCount removed · $lockedCount locked",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = Palette.TextMuted
+                        )
+                    }
+                } else if (isSorting) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.fillMaxSize()
@@ -2269,7 +2297,7 @@ private fun ApplySortingStage(s: UiState) {
                                         .border(1.dp, Palette.HairlineStrong, RoundedCornerShape(14.dp))
                                 ) {
                                     Icon(
-                                        imageVector = if (isUninstall) Icons.Rounded.Storefront else Icons.Rounded.Apps,
+                                        imageVector = Icons.Rounded.Android,
                                         contentDescription = null,
                                         tint = Palette.TextPrimary,
                                         modifier = Modifier.size(26.dp)

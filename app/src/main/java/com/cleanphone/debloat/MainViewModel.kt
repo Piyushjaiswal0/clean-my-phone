@@ -770,6 +770,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { it.copy(isConnected = true) }
                     appendScanLog("✓ Reconnected!")
                 }
+                if (rules.cachedDatabaseCount() == 0) {
+                    appendScanLog("→ Downloading UAD-ng database for full app classification…")
+                    val dbRes = rules.downloadDatabase()
+                    dbRes.onSuccess { count ->
+                        _ui.update { it.copy(uadCount = count) }
+                        appendScanLog("✓ UAD-ng database ready ($count packages).")
+                    }.onFailure { err ->
+                        appendScanLog("⚠ Offline fallback (built-in safety rules only): ${err.message}")
+                    }
+                }
                 val device = engine.identifyDevice(
                     onLog = ::appendScanLog,
                     onStep = ::updateScanStep
