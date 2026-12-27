@@ -354,11 +354,10 @@ class RulesEngine(private val context: Context) {
             }
 
             val isUserDownloaded = downloadedType.contains(pkg)
-            val isOemOrCarrier = entry != null &&
-                (entry.list.equals("Oem", true) || entry.list.equals("Carrier", true))
 
-            // Classify system apps and OEM/Carrier apps (even if in pm list -3) using UAD-ng
-            if (entry != null && (!isUserDownloaded || isOemOrCarrier)) {
+            // Classify any non-AlwaysYours package rated by UAD-ng (Oem, Carrier, Google, Misc, Aosp),
+            // even if Android reports it under pm list -3 (e.g. Google TV, Meet, News, Play Music, browsers)
+            if (entry != null) {
                 when (entry.removal) {
                     "Recommended" -> {
                         assigned.add(pkg)
@@ -719,34 +718,48 @@ class RulesEngine(private val context: Context) {
             "net.bat.store", "com.lenovo.leos.appstore", "com.indus.appstore"
         )
         private val PARTNER_PRELOADS = setOf(
+            // Shopping, travel, food & delivery
             "in.amazon.mshop.android.shopping", "com.meesho.supply", "com.flipkart.android",
             "com.myntra.android", "in.swiggy.android", "com.application.zomato",
-            "com.agoda.mobile.consumer", "com.makemytrip", "com.snapchat.android",
-            "com.linkedin.android", "com.openai.chatgpt", "com.eterno", "com.eterno.shortvideos",
-            "in.mohalla.sharechat", "in.mohalla.video", "com.facebook.katana",
-            "com.instagram.android", "com.spotify.music", "com.spotify.lite", "in.startv.hotstar",
-            "org.mozilla.firefox", "com.adobe.spark.post", "net.one97.paytm", "com.phonepe.app",
-            "com.finshell.fin", "com.nebula.arrows", "com.truecaller",
-            "com.block.juggle", "com.king.candycrushsaga", "com.king.candycrushsodasaga",
-            "com.vitastudio.mahjong", "com.oakever.tiletrip", "com.tripledot.woodoku",
-            "com.dream11.fantasy", "com.mpl.androidapp", "com.ludo.king",
-            "com.jungleerummy.playcashgame", "com.rummycircle.android",
-            "com.booking", "com.tripadvisor.tripadvisor", "com.nykaa.app",
-            "com.grofers.customerapp", "com.zeptoconsumerapp",
+            "com.agoda.mobile.consumer", "com.makemytrip", "com.booking",
+            "com.tripadvisor.tripadvisor", "com.nykaa.app", "com.grofers.customerapp",
+            "com.zeptoconsumerapp",
+            // Social, short-video, news & reading
+            "com.snapchat.android", "com.linkedin.android", "com.openai.chatgpt",
+            "com.eterno", "com.eterno.shortvideos", "in.mohalla.sharechat", "in.mohalla.video",
+            "com.facebook.katana", "com.instagram.android", "app.buzz.share", "com.helo.android",
+            "com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.kwai.video",
+            "com.qidian.int.reader", "com.dreame.reader", "com.webnovel.reader",
+            // Streaming, music, browsers & creative
+            "com.spotify.music", "com.spotify.lite", "com.gaana", "com.jio.media.jiobeats",
+            "com.bsbportal.music", "in.startv.hotstar", "com.mxtech.videoplayer.ad",
+            "org.mozilla.firefox", "com.opera.browser", "com.opera.mini.native",
+            "com.opera.browser.beta", "com.ucmobile.intl", "com.adobe.spark.post",
+            // Partner finance/loan & caller ID preloads
+            "net.one97.paytm", "com.phonepe.app", "com.finshell.fin", "com.truecaller",
             "com.kreditbee.android", "com.naviapp", "com.cashe.android",
             "com.moneytap.android", "com.whizdm.moneyview.loans",
-            "com.jio.media.jiobeats", "com.bsbportal.music", "com.mxtech.videoplayer.ad",
-            "com.ucmobile.intl", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.kwai.video",
+            // Casual & real-money preloaded games
+            "com.nebula.arrows", "com.block.juggle", "com.king.candycrushsaga",
+            "com.king.candycrushsodasaga", "com.vitastudio.mahjong", "com.oakever.tiletrip",
+            "com.tripledot.woodoku", "com.dream11.fantasy", "com.mpl.androidapp",
+            "com.ludo.king", "com.jungleerummy.playcashgame", "com.rummycircle.android",
+            // OEM companion/browser/video bloat across major brands (fallback when missing in UAD-ng)
+            "com.mi.globalbrowser", "com.miui.videoplayer", "com.mi.global.bbs", "com.miui.yellowpage",
+            "com.heytap.browser", "com.heytap.music", "com.oplus.games", "com.coloros.gamespaceui",
+            "com.samsung.android.app.watchmanagerstub", "com.samsung.android.game.gamehome",
+            "com.samsung.android.arzone", "com.samsung.android.bixby.agent",
+            "com.motorola.demo", "com.motorola.genie",
+            "com.transsion.phoenix", "com.transsion.aha", "com.talpa.hibrowser",
             "com.vivo.website", "com.vivo.childrenmode", "com.vivo.easyshare",
             "com.vivo.browser", "com.vivo.video", "com.vivo.compass",
-            "com.vivo.space", "com.vivo.feedback", "com.vivo.tips", "com.vivo.hybrid",
-            "com.mi.globalbrowser", "com.miui.videoplayer",
-            "com.opera.browser", "com.opera.mini.native", "com.opera.browser.beta", "com.gaana"
+            "com.vivo.space", "com.vivo.feedback", "com.vivo.tips", "com.vivo.hybrid"
         )
         private val GAME_OR_LOAN_PATTERNS = listOf(
             "candycrush", "blockblast", "block.juggle", "mahjong", "tiletrip", "woodoku",
             "rummy", "dream11", "ludo.king", "bubblepop", "bubbleshooter", "watersort",
-            "wordconnect", "kreditbee", "moneyview", "cashe.android", "finshell"
+            "wordconnect", "rotatering", "rotate.ring", "webnovel", "qidian", "dreame.reader",
+            "kreditbee", "moneyview", "cashe.android", "finshell", "app.buzz.share"
         )
         private val ALWAYS_YOURS_PATTERNS = listOf(
             "whatsapp", "telegram", "signal", "digilocker", "umang", "maadhaar", "aarogyasetu",
@@ -780,8 +793,7 @@ class RulesEngine(private val context: Context) {
         private val SAFETY_KEEP_EXACT = setOf(
             "com.qualcomm.qti.xrcb", "com.mediatek.wfo.impl", "com.volte.config",
             "com.miui.systemui.plugin", "com.motorola.launcherconfig", "com.motorola.launcher3",
-            "com.motorola.ccc.ota", "com.iqoo.secure",
-            "com.bbk.theme", "com.oplus.themestore", "com.android.thememanager"
+            "com.motorola.ccc.ota", "com.iqoo.secure"
         )
         private val SAMSUNG_SAFETY = setOf(
             "com.sec.spp.push", "com.samsung.android.app.updatecenter", "com.samsung.android.rampart",
@@ -840,6 +852,11 @@ class RulesEngine(private val context: Context) {
             "com.vivo.video" to "vivo Video",
             "com.vivo.feedback" to "vivo Feedback",
             "com.vivo.hybrid" to "Quick Apps",
+            "com.vivo.imanager" to "iManager",
+            "com.bbk.theme" to "Themes",
+            "com.oplus.themestore" to "Theme Store",
+            "com.android.thememanager" to "Themes",
+            "com.samsung.android.themestore" to "Galaxy Themes",
             "com.motorola.smartfeed" to "Moto Smart Feed",
             "com.motorola.brapps" to "App Box",
             "com.motorola.ccc.notification" to "Moto Notifications",
@@ -855,6 +872,11 @@ class RulesEngine(private val context: Context) {
             "in.amazon.mshop.android.shopping" to "Amazon Shopping",
             "com.facebook.katana" to "Facebook",
             "com.instagram.android" to "Instagram",
+            "app.buzz.share" to "Helo",
+            "com.helo.android" to "Helo",
+            "com.qidian.int.reader" to "Webnovel",
+            "com.webnovel.reader" to "Webnovel",
+            "com.dreame.reader" to "Dreame",
             "com.spotify.music" to "Spotify",
             "com.gaana" to "Gaana",
             "in.startv.hotstar" to "JioHotstar",
@@ -862,6 +884,7 @@ class RulesEngine(private val context: Context) {
             "com.opera.browser" to "Opera Browser",
             "com.opera.mini.native" to "Opera Mini",
             "com.opera.browser.beta" to "Opera Beta",
+            "com.ucmobile.intl" to "UC Browser",
             "com.block.juggle" to "Block Blast",
             "net.one97.paytm" to "Paytm",
             "com.phonepe.app" to "PhonePe",
@@ -878,6 +901,10 @@ class RulesEngine(private val context: Context) {
             "com.google.android.apps.messaging" to "Google Messages",
             "com.google.android.apps.nbu.files" to "Files by Google",
             "com.google.android.apps.googleassistant" to "Google Assistant",
+            "com.google.android.videos" to "Google TV",
+            "com.google.android.apps.tachyon" to "Google Meet",
+            "com.google.android.apps.magazines" to "Google News",
+            "com.google.android.music" to "Google Play Music",
             "com.google.android.apps.nbu.paisa.user" to "Google Pay"
         )
     }

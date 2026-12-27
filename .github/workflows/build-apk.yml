@@ -39,19 +39,6 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
-      - name: Build R8 Release AAB (signed if KEYSTORE_B64 secret is set)
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-          RELEASE_KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASS: ${{ secrets.RELEASE_KEY_PASS }}
-        run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            export RELEASE_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
-          fi
-          gradle bundleRelease --no-daemon
-
       - name: Rename and inspect artifacts
         run: |
           VER="${GITHUB_REF_NAME#v}"
@@ -62,20 +49,15 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "$APK"
           ls -lh "$APK"
           sha256sum "$APK" | tee "${APK}.sha256"
-          AAB="cleanMyPhone-${VER}.aab"
-          cp app/build/outputs/bundle/release/app-release.aab "$AAB"
-          ls -lh "$AAB"
           echo "APK_NAME=$APK" >> "$GITHUB_ENV"
-          echo "AAB_NAME=$AAB" >> "$GITHUB_ENV"
 
-      - name: Upload APK and Release AAB artifacts
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: cleanMyPhone-apk
           path: |
             ${{ env.APK_NAME }}
             ${{ env.APK_NAME }}.sha256
-            ${{ env.AAB_NAME }}
           retention-days: 30
 
       - name: Publish GitHub Release on tag push
