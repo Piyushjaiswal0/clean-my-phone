@@ -6,8 +6,6 @@
 
 Safely remove preinstalled bloatware, lock-screen ads, and noisy app stores from any Android phone over ADB — **on the same phone**, **over Wi-Fi**, **via a USB-C / OTG cable**, or from **Windows / Linux**. Everything stays local and reversible.
 
-Built from the `android-debloat-prompt` (`2026-12-18.2`, [beebom-team/android-debloat-prompt](https://github.com/beebom-team/android-debloat-prompt)) and inspired by [CleanYourTV](https://github.com/Gathin23/cleanyourtv).
-
 ---
 
 ## Preview
@@ -94,7 +92,7 @@ docs/
 ├── HOW_TO_DEBLOAT.md     # Step-by-step guide for any Android phone
 └── images/               # UI reference previews
 .github/workflows/
-└── build-apk.yml         # CI Debug APK + R8 Release AAB + automated tag Releases
+└── build-apk.yml         # CI Debug APK + automated tag Releases
 ```
 
 ---

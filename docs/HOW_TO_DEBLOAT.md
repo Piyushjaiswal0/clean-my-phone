@@ -2,7 +2,7 @@
 
 A safe, reversible step-by-step guide using **CleanPhone** (`cleanMyPhone-1.0.0.apk`) or the **Windows / Linux CLI** (`desktop/cleanmyphone.py`). No root required.
 
-Based on the safety rules from [`beebom-team/android-debloat-prompt`](https://github.com/beebom-team/android-debloat-prompt) (`2026-12-18.2`) and the [Universal Android Debloater Next Generation (UAD-ng)](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation) package database.
+Uses the [Universal Android Debloater Next Generation (UAD-ng)](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation) package database alongside CleanPhone's built-in safety rules.
 
 ---
 

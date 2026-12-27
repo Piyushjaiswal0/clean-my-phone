@@ -2,7 +2,7 @@
 
 All notable changes to **CleanPhone** are documented here.
 
-## [1.0.0] - 2026-12-26
+## [1.0.0] - 2026-12-27
 
 First public release of CleanPhone (`io.github.piyushjaiswal0.cleanphone`, MIT License).
 
@@ -13,9 +13,10 @@ First public release of CleanPhone (`io.github.piyushjaiswal0.cleanphone`, MIT L
   - **Another phone (Wi-Fi)** (mDNS discovery, TLS pairing, direct TCP port `5555`).
   - **USB cable (OTG)** (phone-to-phone ADB-over-USB Host transport using `UsbManager`, with Android 14+ explicit `PendingIntent` fix).
 - **7-step device scan**: live progress checklist, elapsed timer, log stream, cancel button, device/skin/SDK detection, and before/after storage & RAM snapshots.
-- **UAD-ng + safety rules engine**: on-demand UAD-ng database downloader & local cache, Hard Denylist, manufacturer safety keep lists, partner preload tagging, and dependency checks.
-- **Review UX**: plain-word group labels, `Recommended to remove` / `Optional — review first` / `Not recommended` badges, expandable descriptions (`Show more`), search with clear button, sorting (`Default`, `Largest size`, `Highest RAM`), and top-8 `High storage and RAM` card.
-- **Applying changes sorting stage (Concept B)**: smooth animated app tile (icon + name) routed into live **Trash** (uninstall) or **Locked** (disable/hide/mute/restrict) chambers with running counts.
+- **Generic multi-brand UAD-ng + safety rules engine**: auto-downloads `uad_lists.json` on first scan and caches it locally (also updatable in **App settings**). Classifies all non-essential UAD-ng packages (including preloaded and store-installed extras), with Hard Denylist, manufacturer safety keep lists, partner preload tagging, and dependency checks.
+- **Review UX**: plain-word group labels (`Ads & Feeds`, `Recommended`, `Advanced`, `Expert (Caution)`, `Background Limit`, and opt-in `Your apps`), `Recommended to remove` / `Optional — review first` / `Not recommended` / `Your app — not suggested` badges, expandable descriptions (`Show more`), global search across all groups with clear button, sorting (`Default`, `Largest size`, `Highest RAM`), top-8 `High storage and RAM` card, and collapsible `Protected roles` & `Left out for safety` cards.
+- **Applying changes sorting stage**: live-streaming app tile (icon + name) routed into **Trash** (uninstall) or **Locked** (disable/hide/mute/restrict) chambers with animated lid/shackle and real-time counts.
+- **Adaptive launcher icon**: full-bleed `#000000` black background with white minimalist icon (round and standard adaptive icon support, no white corners).
 - **Switched off, Check for leftovers & Restore point**:
   - Per-app `Put back` screen for switched-off apps.
   - `Check for leftovers` with waiting-for-debugging prompt sheet when offline.
@@ -25,6 +26,6 @@ First public release of CleanPhone (`io.github.piyushjaiswal0.cleanphone`, MIT L
 - **Windows & Linux CLI port**: `desktop/cleanmyphone.py` using system `adb` and cached UAD-ng rules.
 
 ### Known limitations
-- Release `.aab` is R8-minified and ready for Play App Signing once keystore secrets are configured; debug `.apk` is debug-signed.
+- CI currently builds and releases the debug-signed `.apk` only (no `.aab`).
 - USB OTG mode requires a data-capable cable and host phone with OTG support.
 - `Switched off` and `Restore point` currently share one `rollback_history.json` across saved devices.
