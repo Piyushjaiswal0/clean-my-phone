@@ -880,7 +880,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     device = scan.device,
                     selected = allowed,
                     policy = s.refusalPolicy,
-                    alreadyDisabled = scan.before.rawDisabled
+                    alreadyDisabled = scan.before.rawDisabled,
+                    onEntry = { entry ->
+                        _ui.update { it.copy(logs = listOf(entry) + it.logs) }
+                    }
                 ) { cur, tot, msg ->
                     _ui.update { it.copy(progressCurrent = cur, progressTotal = tot, status = "[$cur/$tot] $msg") }
                 }

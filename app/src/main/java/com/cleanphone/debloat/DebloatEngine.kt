@@ -296,9 +296,14 @@ class DebloatEngine(
         selected: List<Candidate>,
         policy: RefusalPolicy,
         alreadyDisabled: Set<String>,
+        onEntry: (ExecutionEntry) -> Unit = {},
         onProgress: (Int, Int, String) -> Unit
     ): List<ExecutionEntry> {
         val results = mutableListOf<ExecutionEntry>()
+        fun record(e: ExecutionEntry) {
+            results.add(e)
+            onEntry(e)
+        }
         var colorOsAppOpsBlocked = false
 
         val ordered = selected.sortedWith(
@@ -311,11 +316,11 @@ class DebloatEngine(
                 executeOne(device, c, alreadyDisabled, colorOsAppOpsBlocked)
             } catch (e: AdbDisconnectedException) {
                 val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-                results.add(ExecutionEntry(ts, c.packageName, c.displayName, c.group, c.action, false, e.message ?: "ADB disconnected"))
+                record(ExecutionEntry(ts, c.packageName, c.displayName, c.group, c.action, false, e.message ?: "ADB disconnected"))
                 return results
             } catch (e: Throwable) {
                 val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-                results.add(ExecutionEntry(ts, c.packageName, c.displayName, c.group, c.action, false, "${e.javaClass.simpleName}: ${e.message}"))
+                record(ExecutionEntry(ts, c.packageName, c.displayName, c.group, c.action, false, "${e.javaClass.simpleName}: ${e.message}"))
                 return@forEachIndexed
             }
             if (entry.message.contains("MANAGE_APP_OPS_MODES")) colorOsAppOpsBlocked = true
@@ -330,18 +335,18 @@ class DebloatEngine(
                     val fbEntry = try {
                         executeOne(device, c.copy(action = fb), alreadyDisabled, colorOsAppOpsBlocked)
                     } catch (e: AdbDisconnectedException) {
-                        results.add(entry)
+                        record(entry)
                         return results
                     } catch (e: Throwable) {
-                        results.add(entry)
+                        record(entry)
                         return@forEachIndexed
                     }
-                    results.add(entry)
-                    results.add(fbEntry.copy(fallbackApplied = true))
+                    record(entry)
+                    record(fbEntry.copy(fallbackApplied = true))
                     return@forEachIndexed
                 }
             }
-            results.add(entry)
+            record(entry)
         }
         return results
     }
