@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve **CleanPhone**. Keep changes small, safe, and reversible.
+Thanks for helping improve **Clean My Phone**. Keep changes small, safe, and reversible.
 
 ## Ground Rules
 

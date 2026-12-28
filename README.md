@@ -1,6 +1,6 @@
 <div align="center">
 
-# CleanPhone
+# Clean My Phone
 
 **Android Phone Debloater & Optimizer — No Root, Offline-Cached, Reversible**
 
@@ -12,13 +12,13 @@
 
 </div>
 
-**Debloat any Android phone, enhance performance, and speed up an old phone without root.** CleanPhone safely removes preinstalled bloatware, stops lock-screen ads, silences noisy preinstalled app stores, and frees up RAM and storage over ADB — **on the same phone**, **over Wi-Fi**, **via a USB-C / OTG cable**, or from **Windows / Linux**.
+**Debloat any Android phone, enhance performance, and speed up an old phone without root.** Clean My Phone safely removes preinstalled bloatware, stops lock-screen ads, silences noisy preinstalled app stores, and frees up RAM and storage over ADB — **on the same phone**, **over Wi-Fi**, **via a USB-C / OTG cable**, or from **Windows / Linux**.
 
 <table align="center">
   <tr>
-    <td align="center"><img src="docs/images/landing.jpg" width="230" alt="CleanPhone landing screen" /></td>
-    <td align="center"><img src="docs/images/home.jpg" width="230" alt="CleanPhone home dashboard" /></td>
-    <td align="center"><img src="docs/images/apply.jpg" width="230" alt="CleanPhone applying changes sorting animation" /></td>
+    <td align="center"><img src="docs/images/landing.jpg" width="230" alt="Clean My Phone landing screen" /></td>
+    <td align="center"><img src="docs/images/home.jpg" width="230" alt="Clean My Phone home dashboard" /></td>
+    <td align="center"><img src="docs/images/apply.jpg" width="230" alt="Clean My Phone applying changes sorting animation" /></td>
   </tr>
 </table>
 
@@ -128,7 +128,7 @@ gradle assembleDebug --no-daemon
 
 | Component | Licence |
 |---|---|
-| CleanPhone source | **MIT** |
+| Clean My Phone source | **MIT** |
 | [libadb-android 3.1.1](https://github.com/MuntashirAkon/libadb-android) | Apache-2.0 option (includes LGPL dep `spake2`) |
 | [Universal Android Debloater NG](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation) (`uad_lists.json`) | GPL-3.0 (downloaded on demand, **not bundled**) |
 | BouncyCastle `1.81` | Bouncy Castle Licence (MIT-style) |

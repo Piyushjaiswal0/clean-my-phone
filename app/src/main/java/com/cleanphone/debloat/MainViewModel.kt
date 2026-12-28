@@ -195,7 +195,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val d = s.device
         val dateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
         return buildString {
-            append("CleanPhone: problem report\n")
+            append("Clean My Phone: problem report\n")
             append("App: 1.0.0 (debug)\n")
             append("Controller phone: ${android.os.Build.BRAND} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\n\n")
             if (d != null) {
@@ -244,7 +244,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val pairCount = s.discovered.count { it.serviceType.contains("pairing") }
         val connectCount = s.discovered.count { it.serviceType.contains("connect") }
         return buildString {
-            append("CleanPhone: connection details\n")
+            append("Clean My Phone: connection details\n")
             append("App: 1.0.0\n")
             append("Network transport: $transport\n")
             append("Mode: ${if (s.mode == ConnectionMode.THIS_PHONE) "This phone (Wireless debugging)" else "Another phone (Wi-Fi ADB)"}\n")
@@ -1097,7 +1097,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     else -> "text/plain"
                 }
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "CleanPhone $fileName")
+                putExtra(Intent.EXTRA_SUBJECT, "Clean My Phone $fileName")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             app.startActivity(Intent.createChooser(intent, "Share $fileName").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -1130,7 +1130,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             }
                             if (entries == 0) {
                                 zos.putNextEntry(ZipEntry("restore_point.txt"))
-                                zos.write("CleanPhone restore point: no actions saved yet.\n".toByteArray())
+                                zos.write("Clean My Phone restore point: no actions saved yet.\n".toByteArray())
                                 zos.closeEntry()
                                 entries = 1
                             }

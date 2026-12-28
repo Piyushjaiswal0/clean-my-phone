@@ -1,18 +1,18 @@
 # How to Debloat Any Android Phone
 
-A safe, reversible step-by-step guide using **CleanPhone** (`cleanMyPhone-1.0.0.apk`) or the **Windows / Linux CLI** (`desktop/cleanmyphone.py`). No root required.
+A safe, reversible step-by-step guide using **Clean My Phone** (`cleanMyPhone-1.0.0.apk`) or the **Windows / Linux CLI** (`desktop/cleanmyphone.py`). No root required.
 
-Uses the [Universal Android Debloater Next Generation (UAD-ng)](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation) package database alongside CleanPhone's built-in safety rules.
+Uses the [Universal Android Debloater Next Generation (UAD-ng)](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation) package database alongside Clean My Phone's built-in safety rules.
 
 ---
 
 ## Before You Start
 
 1. **Charge above 50%** and back up important photos/files.
-2. **Work/school phones**: stop if your phone is managed by an IT department (Device Owner or Profile Owner). CleanPhone checks this automatically and stops for safety.
+2. **Work/school phones**: stop if your phone is managed by an IT department (Device Owner or Profile Owner). Clean My Phone checks this automatically and stops for safety.
 3. **Android version limits**:
    - **Android 8–16 (`SDK 26–36`)**: full support — uninstall, disable, mute, restrict, and restore (`cmd package install-existing`).
-   - **Android 17+ (`SDK 37+`)**: phones may refuse `pm uninstall --user 0` on preinstalled system apps; CleanPhone automatically offers **Disable** instead.
+   - **Android 17+ (`SDK 37+`)**: phones may refuse `pm uninstall --user 0` on preinstalled system apps; Clean My Phone automatically offers **Disable** instead.
    - **Android 5–7 (`SDK 21–25`)**: desktop CLI only (app `minSdk` is `26`). Preinstalled system apps are disabled/hidden instead of uninstalled so you can undo them without a factory reset.
 
 ---
@@ -28,20 +28,20 @@ Uses the [Universal Android Debloater Next Generation (UAD-ng)](https://github.c
 
 ---
 
-## Step 2: Connect CleanPhone
+## Step 2: Connect Clean My Phone
 
 Choose one of three modes:
 
 ### Option A — This phone (no PC, Android 11+)
-1. Open CleanPhone → **Start** → **This phone**.
-2. Put Settings and CleanPhone in **split-screen**.
+1. Open Clean My Phone → **Start** → **This phone**.
+2. Put Settings and Clean My Phone in **split-screen**.
 3. Tap **Wireless debugging → Pair device with pairing code**.
-4. Enter the IP, pairing port, and 6-digit code in CleanPhone, then tap **Pair device**.
+4. Enter the IP, pairing port, and 6-digit code in Clean My Phone, then tap **Pair device**.
 5. Once paired, you can tap **Auto-connect** next time.
 
 ### Option B — Another phone (same Wi-Fi)
 1. Keep both phones on the same Wi-Fi network.
-2. In CleanPhone, choose **Another phone** → **Discover Wi-Fi ADB**.
+2. In Clean My Phone, choose **Another phone** → **Discover Wi-Fi ADB**.
 3. Pair once with the 6-digit code, enter the **Connect port** shown on the target phone's main Wireless debugging screen, and tap **Connect and scan**.
 
 ### Option C — USB cable (OTG)
@@ -57,7 +57,7 @@ Use [`desktop/cleanmyphone.py`](../desktop/cleanmyphone.py) with Google's offici
 
 ## Step 3: Review Safely Before Removing
 
-CleanPhone runs a 7-step scan and sorts apps into clear groups:
+Clean My Phone runs a 7-step scan and sorts apps into clear groups:
 
 | Group | What it contains | Default |
 |---|---|---|
@@ -78,7 +78,7 @@ CleanPhone runs a 7-step scan and sorts apps into clear groups:
 ## Step 4: Apply, Reboot & Check
 
 1. Tap **Approve and apply**. Watch each app get sorted into **Trash** (uninstalled for user 0) or **Locked** (disabled/muted/restricted).
-2. If an OEM blocks uninstalling an app store or system package, CleanPhone logs the error and offers a safe fallback (**Mute**, **Disable**, or **Restrict bg**).
+2. If an OEM blocks uninstalling an app store or system package, Clean My Phone logs the error and offers a safe fallback (**Mute**, **Disable**, or **Restrict bg**).
 3. Tap **Reboot phone** once after finishing.
 4. Reconnect and tap **Measure report** to see before/after app counts, storage freed, and RAM saved.
 5. After future Android updates, tap **Check for leftovers** on the Home screen to catch anything re-enabled by the update.
@@ -87,9 +87,9 @@ CleanPhone runs a 7-step scan and sorts apps into clear groups:
 
 ## Manufacturer Behavior Notes
 
-- **Lock-screen feeds**: Some skins bundle lock-screen stories inside *Wallpaper services* or *Wallpaper Carousel* instead of a package named "glance". CleanPhone detects these automatically; if a lock-screen feed is rated `Unsafe` to uninstall, CleanPhone restricts it instead so lock-screen settings don't break.
-- **OEM core services**: CleanPhone automatically protects manufacturer control centers, secure PIN/payment keyboards, caller-ID helpers, VoLTE/VoWiFi services, and system updaters even if third-party lists mark them removable.
-- **Refused removals**: Some Android skins block `pm uninstall --user 0` on built-in app stores or block `cmd appops set` over ADB. CleanPhone logs the refusal and offers safe fallbacks (**Mute**, **Disable**, or **Restrict background**).
+- **Lock-screen feeds**: Some skins bundle lock-screen stories inside *Wallpaper services* or *Wallpaper Carousel* instead of a package named "glance". Clean My Phone detects these automatically; if a lock-screen feed is rated `Unsafe` to uninstall, Clean My Phone restricts it instead so lock-screen settings don't break.
+- **OEM core services**: Clean My Phone automatically protects manufacturer control centers, secure PIN/payment keyboards, caller-ID helpers, VoLTE/VoWiFi services, and system updaters even if third-party lists mark them removable.
+- **Refused removals**: Some Android skins block `pm uninstall --user 0` on built-in app stores or block `cmd appops set` over ADB. Clean My Phone logs the refusal and offers safe fallbacks (**Mute**, **Disable**, or **Restrict background**).
 
 ---
 

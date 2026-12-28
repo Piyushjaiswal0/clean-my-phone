@@ -1,10 +1,10 @@
 # Changelog
 
-All notable changes to **CleanPhone** are documented here.
+All notable changes to **Clean My Phone** are documented here.
 
 ## [1.0.0] - 2026-12-27
 
-First public release of CleanPhone (`io.github.piyushjaiswal0.cleanphone`, MIT License).
+First public release of Clean My Phone (`io.github.piyushjaiswal0.cleanphone`, MIT License).
 
 ### Added
 - **Landing & Home dashboard**: first-time onboarding (`Your phone, tidied up.`), last connected device card, saved devices list, and `+ Set up another phone`.
