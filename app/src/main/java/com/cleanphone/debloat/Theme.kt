@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Matte graphite design tokens inspired by bench hardware and the Clean Your TV aesthetic.
+ * Matte graphite design tokens inspired by bench hardware.
  * Quiet chrome, hairline borders, off-white primary actions, restrained semantic accents.
  */
 object Palette {
