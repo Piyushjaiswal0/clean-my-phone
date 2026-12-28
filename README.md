@@ -20,12 +20,9 @@
     <td align="center"><img src="docs/images/home.jpg" width="230" alt="CleanPhone home dashboard" /></td>
     <td align="center"><img src="docs/images/apply.jpg" width="230" alt="CleanPhone applying changes sorting animation" /></td>
   </tr>
-  <tr>
-    <td align="center"><sub>Landing</sub></td>
-    <td align="center"><sub>Home dashboard</sub></td>
-    <td align="center"><sub>Live Trash vs Locked sorting stage</sub></td>
-  </tr>
 </table>
+
+<p align="center"><sub>Landing &nbsp;·&nbsp; Home dashboard &nbsp;·&nbsp; Applying changes</sub></p>
 
 ---
 
