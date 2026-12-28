@@ -14,20 +14,18 @@
 
 **Debloat any Android phone, enhance performance, and speed up an old phone without root.** CleanPhone safely removes preinstalled bloatware, stops lock-screen ads, silences noisy preinstalled app stores, and frees up RAM and storage over ADB — **on the same phone**, **over Wi-Fi**, **via a USB-C / OTG cable**, or from **Windows / Linux**.
 
-<p align="center">
-  <img src="docs/images/landing.jpg" width="280" alt="CleanPhone landing screen" /><br />
-  <sub>Landing</sub>
-</p>
-
-<p align="center">
-  <img src="docs/images/home.jpg" width="280" alt="CleanPhone home dashboard" /><br />
-  <sub>Home dashboard</sub>
-</p>
-
-<p align="center">
-  <img src="docs/images/apply.jpg" width="280" alt="CleanPhone applying changes sorting animation" /><br />
-  <sub>Live Trash vs Locked sorting stage</sub>
-</p>
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/landing.jpg" width="230" alt="CleanPhone landing screen" /></td>
+    <td align="center"><img src="docs/images/home.jpg" width="230" alt="CleanPhone home dashboard" /></td>
+    <td align="center"><img src="docs/images/apply.jpg" width="230" alt="CleanPhone applying changes sorting animation" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Landing</sub></td>
+    <td align="center"><sub>Home dashboard</sub></td>
+    <td align="center"><sub>Live Trash vs Locked sorting stage</sub></td>
+  </tr>
+</table>
 
 ---
 
