@@ -1980,7 +1980,12 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                             )
                         )
                         Column(modifier = Modifier.weight(1f).padding(end = 6.dp, top = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                val sizeText = if (c.sizeBytes > 0L) formatBytesMb(c.sizeBytes).takeIf { it != "0 MB" } else null
+                                val ramText = if (c.ramKb > 0L) formatRamMb(c.ramKb).takeIf { it != "0 MB" } else null
                                 Text(
                                     "${c.displayName}${if (c.isDownloadedType) " †" else ""}",
                                     fontWeight = FontWeight.Medium,
@@ -1990,7 +1995,12 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                if (sizeText != null) {
+                                    SubtleBadge(text = sizeText, fg = Palette.Warn, bg = Palette.WarnBg)
+                                }
+                                if (ramText != null) {
+                                    SubtleBadge(text = "$ramText RAM", fg = Palette.Info, bg = Palette.InfoBg)
+                                }
                                 SubtleBadge(
                                     text = c.action.label,
                                     fg = recColor,
@@ -2008,12 +2018,6 @@ private fun ReviewScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                             if (expanded) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(c.packageName, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Palette.TextMuted)
-                                if (c.sizeBytes > 0L || c.ramKb > 0L) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        if (c.sizeBytes > 0L) SubtleBadge(text = formatBytesMb(c.sizeBytes), fg = Palette.Warn, bg = Palette.WarnBg)
-                                        if (c.ramKb > 0L) SubtleBadge(text = "${formatRamMb(c.ramKb)} RAM", fg = Palette.Info, bg = Palette.InfoBg)
-                                    }
-                                }
                                 Text(
                                     "${c.group.label} · ${c.source}${if (c.isAlreadyOff) " · already off" else ""}${if (c.isPartnerPreload) " · partner preload" else ""}",
                                     fontSize = 11.sp,
