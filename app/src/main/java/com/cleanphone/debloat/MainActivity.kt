@@ -839,7 +839,7 @@ private fun HomeScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                 )
                 CardDivider()
                 ChevronRow(
-                    title = "Switched off (${s.revertHistory.size})",
+                    title = "Switched off (${scopedSwitchedOff(s).size})",
                     subtitle = "Put any of them back",
                     onClick = {
                         tap()
@@ -2734,8 +2734,38 @@ private fun ReportScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
     }
 }
 
+private fun activeDeviceLabel(s: UiState): String {
+    s.device?.let { d ->
+        val lbl = "${d.brand} ${d.model}".trim()
+        if (lbl.isNotBlank()) return lbl
+    }
+    val active = s.savedDevices.firstOrNull { it.id == s.activeDeviceId } ?: s.savedDevices.firstOrNull()
+    val name = active?.name?.trim().orEmpty()
+    return if (name.equals("This phone", true) || name.equals("Remote phone", true) || name.startsWith("Phone (", true)) {
+        ""
+    } else name
+}
+
+private fun scopedSwitchedOff(s: UiState): List<RevertRecord> {
+    val label = activeDeviceLabel(s)
+    if (label.isBlank()) return s.revertHistory
+    return s.revertHistory.filter { it.deviceLabel.equals(label, ignoreCase = true) }
+}
+
 @Composable
 private fun SwitchedOffScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
+    var searchQuery by remember { mutableStateOf("") }
+    val deviceLabel = activeDeviceLabel(s)
+    val deviceRecords = scopedSwitchedOff(s)
+    val filtered = if (searchQuery.isBlank()) {
+        deviceRecords
+    } else {
+        deviceRecords.filter {
+            it.displayName.contains(searchQuery, ignoreCase = true) ||
+                it.packageName.contains(searchQuery, ignoreCase = true)
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.weight(1f),
@@ -2744,7 +2774,7 @@ private fun SwitchedOffScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
         ) {
             item {
                 Text(
-                    text = "Switched off",
+                    text = if (deviceLabel.isNotBlank()) "Switched off (${deviceRecords.size})" else "Switched off",
                     fontSize = 30.sp,
                     fontWeight = FontWeight.Medium,
                     color = Palette.TextPrimary,
@@ -2754,14 +2784,37 @@ private fun SwitchedOffScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
             item {
                 Text(
                     text = if (s.isConnected) {
-                        "Put any app back individually over ADB. Downloaded-type (†) apps must be reinstalled from Google Play."
+                        val scope = if (deviceLabel.isNotBlank()) "Showing apps for $deviceLabel. " else ""
+                        "${scope}Put any app back individually over ADB. Downloaded-type (†) apps must be reinstalled from Google Play."
                     } else {
-                        "Connect to your phone first to put apps back."
+                        val scope = if (deviceLabel.isNotBlank()) "Showing saved apps for $deviceLabel. " else ""
+                        "${scope}Connect to your phone first to put apps back."
                     },
                     fontSize = 14.sp,
                     color = if (s.isConnected) Palette.TextSecondary else Palette.Warn,
                     lineHeight = 20.sp
                 )
+            }
+
+            if (deviceRecords.isNotEmpty()) {
+                item {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search app name or package", fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Palette.TextMuted, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, "Clear search", tint = Palette.TextMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
             if (s.revertLogs.isNotEmpty()) {
@@ -2773,17 +2826,21 @@ private fun SwitchedOffScreen(s: UiState, vm: MainViewModel, tap: () -> Unit) {
                 }
             }
 
-            if (s.revertHistory.isEmpty()) {
+            if (filtered.isEmpty()) {
                 item {
                     Text(
-                        "No switched-off apps saved yet.",
+                        when {
+                            searchQuery.isNotBlank() -> "No switched-off apps match \"$searchQuery\"."
+                            deviceLabel.isNotBlank() -> "No switched-off apps saved for $deviceLabel."
+                            else -> "No switched-off apps saved yet."
+                        },
                         fontSize = 13.sp,
                         color = Palette.TextMuted,
                         modifier = Modifier.padding(top = 8.dp)
                     )
                 }
             } else {
-                items(s.revertHistory, key = { it.id }) { rec ->
+                items(filtered, key = { it.id }) { rec ->
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = Palette.Surface,
