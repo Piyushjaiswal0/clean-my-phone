@@ -79,5 +79,6 @@ jobs:
           VER="${GITHUB_REF_NAME#v}"
           APK="cleanMyPhone-${VER}.apk"
           gh release create "$GITHUB_REF_NAME" "$APK" "${APK}.sha256" \
-            --title "CleanPhone ${VER}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Clean My Phone ${VER}" \
             --generate-notes
