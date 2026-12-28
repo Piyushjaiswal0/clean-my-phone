@@ -2,6 +2,15 @@
 
 All notable changes to **Clean My Phone** are documented here.
 
+## [1.0.1] - 2026-12-28
+
+### Added
+- **Switched off screen**: search box to filter by app name or package name (with clear button).
+- **Per-device switched-off filtering**: Switched off screen and Home screen count now show only the apps switched off on the currently active device.
+
+### Changed
+- **Review screen card layout**: moved non-zero Size and RAM pills to the left of the action pill in the header row, hid `0 MB` pills, ellipsized long titles cleanly, and removed the duplicate badge row from expanded cards.
+
 ## [1.0.0] - 2026-12-27
 
 First public release of Clean My Phone (`io.github.piyushjaiswal0.cleanphone`, MIT License).

@@ -5,7 +5,7 @@
 **Android Phone Debloater & Optimizer — No Root, Offline-Cached, Reversible**
 
 [![Build APK](https://github.com/Piyushjaiswal0/clean-my-phone/actions/workflows/build-apk.yml/badge.svg)](https://github.com/Piyushjaiswal0/clean-my-phone/actions/workflows/build-apk.yml)
-[![Release](https://img.shields.io/badge/Release-v1.0.0-blue.svg)](https://github.com/Piyushjaiswal0/clean-my-phone/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.0.1-blue.svg)](https://github.com/Piyushjaiswal0/clean-my-phone/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 [Download](#download) · [Compatibility](#tested-phones--compatibility) · [Guide](docs/HOW_TO_DEBLOAT.md) · [Desktop CLI](#windows--linux-desktop-port) · [Contributing](CONTRIBUTING.md)
@@ -28,9 +28,9 @@
 
 ## Download
 
-Grab **`cleanMyPhone-1.0.0.apk`** from the [Releases page](https://github.com/Piyushjaiswal0/clean-my-phone/releases/latest) and install it on Android 8.0+ (`SDK 26+`).
+Grab **`cleanMyPhone-1.0.1.apk`** from the [Releases page](https://github.com/Piyushjaiswal0/clean-my-phone/releases/latest) and install it on Android 8.0+ (`SDK 26+`).
 
-- Package ID: `io.github.piyushjaiswal0.cleanphone` (`.debug` for debug builds) · Version `1.0.0` · `minSdk 26` / `targetSdk 35` · APK-only CI build.
+- Package ID: `io.github.piyushjaiswal0.cleanphone` (`.debug` for debug builds) · Version `1.0.1` · `minSdk 26` / `targetSdk 35` · APK-only CI build.
 - Step-by-step walkthrough: **[docs/HOW_TO_DEBLOAT.md](docs/HOW_TO_DEBLOAT.md)**
 
 ---
@@ -119,7 +119,7 @@ gradle assembleDebug --no-daemon
 # Output: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-- Pushing to `main` builds and uploads artifact **`cleanMyPhone-apk`** (`cleanMyPhone-1.0.0.apk` + `.sha256`).
+- Pushing to `main` builds and uploads artifact **`cleanMyPhone-apk`** (`cleanMyPhone-1.0.1.apk` + `.sha256`).
 - Pushing a `v*` tag (e.g. `git tag v1.0.1 && git push origin v1.0.1`) automatically creates a GitHub Release with `cleanMyPhone-1.0.1.apk` attached.
 
 ---
