@@ -1,10 +1,10 @@
-# CleanPhone
+# CleanPhone — Android Phone Debloater & Optimizer (No Root)
 
 [![Build APK](https://github.com/Piyushjaiswal0/clean-my-phone/actions/workflows/build-apk.yml/badge.svg)](https://github.com/Piyushjaiswal0/clean-my-phone/actions/workflows/build-apk.yml)
 [![Release](https://img.shields.io/badge/Release-v1.0.0-blue.svg)](https://github.com/Piyushjaiswal0/clean-my-phone/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Safely remove preinstalled bloatware, lock-screen ads, and noisy app stores from any Android phone over ADB — **on the same phone**, **over Wi-Fi**, **via a USB-C / OTG cable**, or from **Windows / Linux**. Everything stays local and reversible.
+**Debloat any Android phone, enhance performance, and speed up an old phone without root.** CleanPhone safely removes preinstalled bloatware, stops lock-screen ads, silences noisy preinstalled app stores, and frees up RAM and storage over ADB — **on the same phone**, **over Wi-Fi**, **via a USB-C / OTG cable**, or from **Windows / Linux**. Everything stays local, offline-cached, and reversible.
 
 ---
 
